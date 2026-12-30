@@ -135,7 +135,7 @@ Deno.serve(async (req) => {
       });
     }
 
-    const geminiModel = Deno.env.get("GEMINI_MODEL") ?? "gemini-2.5-flash";
+    const geminiModel = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
     const geminiUrl =
       `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${apiKey}`;
 
