@@ -135,27 +135,73 @@ Deno.serve(async (req) => {
       });
     }
 
-    const geminiModel = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
-    const geminiUrl =
-      `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${apiKey}`;
-
-    const geminiRes = await fetch(geminiUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts }],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: "application/json",
-        },
-      }),
+    const primaryModel = (Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite").trim();
+    const candidateModels = Array.from(
+      new Set([primaryModel, "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]),
+    );
+    const geminiPayload = JSON.stringify({
+      contents: [{ parts }],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: "application/json",
+      },
     });
+    const retryDelaysMs = [500, 1200];
 
-    if (!geminiRes.ok) {
-      const errText = await geminiRes.text();
+    let geminiRes: Response | null = null;
+    let lastErrorText = "";
+    let lastStatus = 502;
+    let usedModel = primaryModel;
+
+    outer: for (const modelName of candidateModels) {
+      usedModel = modelName;
+      const url =
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
+
+      for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: geminiPayload,
+        });
+
+        if (res.ok) {
+          geminiRes = res;
+          break outer;
+        }
+
+        lastStatus = res.status;
+        lastErrorText = await res.text();
+        const isTransient = res.status === 429 || res.status === 503 || res.status === 504;
+        if (!isTransient) {
+          geminiRes = res;
+          break outer;
+        }
+
+        if (attempt < retryDelaysMs.length) {
+          await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
+        }
+      }
+    }
+
+    if (!geminiRes || !geminiRes.ok) {
+      let parsedDetail: unknown = lastErrorText;
+      try {
+        parsedDetail = JSON.parse(lastErrorText);
+      } catch {
+        // biarkan teks mentah
+      }
+      const statusOut =
+        lastStatus === 429 || lastStatus === 503 || lastStatus === 504
+          ? lastStatus
+          : 502;
       return new Response(
-        JSON.stringify({ error: "Gagal memanggil Gemini API", detail: errText }),
-        { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        JSON.stringify({
+          error: "Gagal memanggil Gemini API",
+          model: usedModel,
+          detail: parsedDetail,
+        }),
+        { status: statusOut, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
     }
 
