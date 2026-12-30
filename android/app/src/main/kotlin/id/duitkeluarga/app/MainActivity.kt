@@ -1,4 +1,4 @@
-package com.example.duit_keluarga
+package id.duitkeluarga.app
 
 import io.flutter.embedding.android.FlutterActivity
 
