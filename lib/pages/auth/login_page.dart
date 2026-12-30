@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../theme/app_theme.dart';
@@ -42,6 +42,9 @@ class _LoginPageState extends State<LoginPage> {
     }
     if (msg.contains('password should be at least')) {
       return 'Password minimal 6 karakter.';
+    }
+    if (msg.contains('rate limit') || msg.contains('too many requests')) {
+      return 'Terlalu banyak permintaan. Tunggu beberapa saat lalu coba lagi.';
     }
     return e.message;
   }
@@ -112,6 +115,136 @@ class _LoginPageState extends State<LoginPage> {
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  Future<void> _showForgotPasswordDialog() async {
+    if (_isLoading) return;
+
+    final resetController = TextEditingController(
+      text: _emailController.text.trim(),
+    );
+    final dialogFormKey = GlobalKey<FormState>();
+    bool isSending = false;
+    String? errorText;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: !isSending,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          Future<void> sendReset() async {
+            if (!(dialogFormKey.currentState?.validate() ?? false)) return;
+
+            final email = resetController.text.trim();
+            setDialogState(() {
+              isSending = true;
+              errorText = null;
+            });
+
+            try {
+              await Supabase.instance.client.auth.resetPasswordForEmail(email);
+              if (!dialogCtx.mounted) return;
+              Navigator.pop(dialogCtx);
+
+              if (!mounted) return;
+              _emailController.text = email;
+              ScaffoldMessenger.of(this.context).showSnackBar(
+                SnackBar(
+                  backgroundColor: AppTheme.primary,
+                  content: Text(
+                    'Tautan reset password telah dikirim ke $email. Cek kotak masuk atau folder spam.',
+                  ),
+                ),
+              );
+            } on AuthException catch (e) {
+              if (!dialogCtx.mounted) return;
+              setDialogState(() {
+                isSending = false;
+                errorText = _friendlyError(e);
+              });
+            } catch (e) {
+              if (!dialogCtx.mounted) return;
+              setDialogState(() {
+                isSending = false;
+                errorText = 'Gagal mengirim tautan reset: $e';
+              });
+            }
+          }
+
+          return AlertDialog(
+            title: const Text('Lupa Password'),
+            content: Form(
+              key: dialogFormKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Masukkan email akun Anda. Kami akan mengirimkan tautan untuk mengatur ulang password.',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  TextFormField(
+                    controller: resetController,
+                    enabled: !isSending,
+                    keyboardType: TextInputType.emailAddress,
+                    textInputAction: TextInputAction.done,
+                    onFieldSubmitted: (_) => sendReset(),
+                    decoration: const InputDecoration(
+                      labelText: 'Email',
+                      hintText: 'nama@email.com',
+                      prefixIcon: Icon(Icons.email_outlined),
+                    ),
+                    validator: (val) {
+                      final text = val?.trim() ?? '';
+                      if (text.isEmpty) return 'Email wajib diisi';
+                      if (!text.contains('@') || !text.contains('.')) {
+                        return 'Format email tidak valid';
+                      }
+                      return null;
+                    },
+                  ),
+                  if (errorText != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      errorText!,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.expenseColor,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: isSending ? null : () => Navigator.pop(dialogCtx),
+                child: const Text('Batal'),
+              ),
+              ElevatedButton(
+                onPressed: isSending ? null : sendReset,
+                child: isSending
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text('Kirim Tautan'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    resetController.dispose();
   }
 
   @override
@@ -284,9 +417,27 @@ class _LoginPageState extends State<LoginPage> {
                                   return null;
                                 },
                               ),
+                            ] else ...[
+                              const SizedBox(height: 6),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: TextButton(
+                                  onPressed: _isLoading
+                                      ? null
+                                      : _showForgotPasswordDialog,
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 4,
+                                      vertical: 2,
+                                    ),
+                                  ),
+                                  child: const Text('Lupa password?'),
+                                ),
+                              ),
                             ],
 
-                            const SizedBox(height: 22),
+                            const SizedBox(height: 14),
 
                             // Tombol Submit
                             ElevatedButton(
