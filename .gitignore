@@ -1,0 +1,27 @@
+﻿# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+build/
+flutter_*.png
+linked_*.png
+
+# IDE & OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+*.bak*
+
+# Secrets / Environment / Signing
+.env
+.env.*
+!.env.example
+android/key.properties
+android/app/*.keystore
+android/app/*.jks
+supabase/.temp/
