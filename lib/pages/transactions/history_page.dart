@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../models/account_model.dart';
 import '../../models/category_model.dart';
@@ -6,6 +6,7 @@ import '../../models/transaction_model.dart';
 import '../../repositories/transaction_repository.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/edit_transaction_sheet.dart';
+import '../../widgets/receipt_preview_dialog.dart';
 
 class HistoryPage extends StatefulWidget {
   const HistoryPage({super.key});
@@ -198,6 +199,14 @@ class _HistoryPageState extends State<HistoryPage> {
     return count;
   }
 
+  String? _resolveReceiptRef(TransactionModel tx) {
+    final att = tx.attachmentUrl?.trim();
+    if (att != null && att.isNotEmpty) return att;
+    final path = tx.receiptPath?.trim();
+    if (path != null && path.isNotEmpty) return path;
+    return null;
+  }
+
   Future<void> _deleteTransaction(TransactionModel tx) async {
     final confirm = await showDialog<bool>(
       context: context,
@@ -225,7 +234,13 @@ class _HistoryPageState extends State<HistoryPage> {
     if (confirm != true) return;
 
     try {
+      final receiptRef = _resolveReceiptRef(tx);
       await _repo.deleteTransaction(tx.id);
+      if (receiptRef != null) {
+        try {
+          await _repo.deleteReceiptFile(receiptRef);
+        } catch (_) {}
+      }
       if (!mounted) return;
       setState(() {
         _transactions.removeWhere((item) => item.id == tx.id);
@@ -759,6 +774,7 @@ class _HistoryPageState extends State<HistoryPage> {
         ? '${tx.accountName ?? 'Akun'} → ${tx.toAccountName ?? 'Akun'}'
         : (tx.categoryName ?? tx.merchant ?? 'Transaksi');
 
+    final receiptRef = _resolveReceiptRef(tx);
     final subtitleParts = <String>[
       if (!isTransfer) tx.accountName ?? '-',
       if (tx.merchant != null && tx.merchant!.isNotEmpty) tx.merchant!,
@@ -805,13 +821,43 @@ class _HistoryPageState extends State<HistoryPage> {
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
         ),
-        trailing: Text(
-          '$sign${_currency.format(tx.amount)}',
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
-            color: color,
-          ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (receiptRef != null)
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: IconButton(
+                  onPressed: () => showReceiptPreviewDialog(
+                    context,
+                    attachmentUrl: receiptRef,
+                    title: tx.merchant?.trim().isNotEmpty == true
+                        ? 'Struk • ${tx.merchant!.trim()}'
+                        : 'Bukti Struk',
+                  ),
+                  tooltip: 'Lihat Foto Struk',
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.all(6),
+                  constraints: const BoxConstraints(
+                    minWidth: 32,
+                    minHeight: 32,
+                  ),
+                  icon: const Icon(
+                    Icons.receipt_long_rounded,
+                    size: 19,
+                    color: AppTheme.primary,
+                  ),
+                ),
+              ),
+            Text(
+              '$sign${_currency.format(tx.amount)}',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
+            ),
+          ],
         ),
       ),
     );

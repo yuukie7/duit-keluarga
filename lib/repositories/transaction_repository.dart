@@ -1,4 +1,4 @@
-﻿import 'dart:typed_data';
+import 'dart:typed_data';
 import '../services/receipt_storage_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/account_model.dart';
@@ -56,11 +56,18 @@ class TransactionRepository {
       bytes: bytes,
       fileName: fileName,
     );
-    await _client
-        .from('transactions')
-        .update({'attachment_url': path})
-        .eq('id', transactionId);
-    return path;
+    try {
+      await _client
+          .from('transactions')
+          .update({'attachment_url': path})
+          .eq('id', transactionId);
+      return path;
+    } catch (_) {
+      try {
+        await _receiptStorage.deleteReceipt(path);
+      } catch (_) {}
+      rethrow;
+    }
   }
 
   Future<void> deleteReceiptFile(String? attachmentUrl) {

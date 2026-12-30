@@ -1,4 +1,4 @@
-﻿class TransactionModel {
+class TransactionModel {
   final String id;
   final String userId;
   final String type; // 'income' | 'expense' | 'transfer'
@@ -48,6 +48,14 @@
     final toAccountJoin = map['to_account'] as Map<String, dynamic>?;
     final categoryJoin = map['category'] as Map<String, dynamic>?;
 
+    final rawAttachment = map['attachment_url']?.toString().trim();
+    final rawReceiptPath = map['receipt_path']?.toString().trim();
+    final resolvedReceipt = (rawAttachment != null && rawAttachment.isNotEmpty)
+        ? rawAttachment
+        : ((rawReceiptPath != null && rawReceiptPath.isNotEmpty)
+            ? rawReceiptPath
+            : null);
+
     return TransactionModel(
       id: map['id'].toString(),
       userId: map['user_id']?.toString() ?? '',
@@ -58,13 +66,14 @@
       categoryId: map['category_id']?.toString(),
       merchant: map['merchant']?.toString(),
       note: map['note']?.toString(),
+      attachmentUrl: resolvedReceipt,
       transactionDate:
           DateTime.tryParse(map['transaction_date']?.toString() ?? '') ??
               DateTime.now(),
       inputMethod: map['input_method']?.toString() ?? 'manual',
       confidence: (map['confidence'] as num?)?.toDouble(),
       status: map['status']?.toString() ?? 'confirmed',
-      receiptPath: map['receipt_path']?.toString(),
+      receiptPath: resolvedReceipt,
       createdAt: map['created_at'] != null
           ? DateTime.tryParse(map['created_at'].toString())
           : null,
@@ -91,4 +100,3 @@
     };
   }
 }
-

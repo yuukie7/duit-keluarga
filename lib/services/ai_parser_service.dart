@@ -1,8 +1,9 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 import 'dart:io';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AiParsedResult {
+  final String intent; // transaction | query
   final String action; // auto_save | confirm | clarify
   final String status; // confirmed | pending_review | needs_clarification
   final String type; // income | expense | transfer
@@ -21,6 +22,7 @@ class AiParsedResult {
   final String? clarificationMessage;
 
   const AiParsedResult({
+    this.intent = 'transaction',
     required this.action,
     required this.status,
     required this.type,
@@ -42,8 +44,10 @@ class AiParsedResult {
   factory AiParsedResult.fromJson(Map<String, dynamic> json) {
     final data = (json['data'] as Map<String, dynamic>?) ?? {};
     final parsedDate = DateTime.tryParse(data['date']?.toString() ?? '');
+    final rawConf = (data['confidence'] as num?)?.toDouble() ?? 0.0;
 
     return AiParsedResult(
+      intent: data['intent']?.toString() ?? 'transaction',
       action: json['action']?.toString() ?? 'clarify',
       status: json['status']?.toString() ?? 'needs_clarification',
       type: data['type']?.toString() ?? 'expense',
@@ -57,7 +61,7 @@ class AiParsedResult {
       merchant: data['merchant']?.toString(),
       date: parsedDate ?? DateTime.now(),
       note: data['note']?.toString() ?? '',
-      confidence: (data['confidence'] as num?)?.toDouble() ?? 0.0,
+      confidence: rawConf.clamp(0.0, 1.0),
       inputMethod: data['input_method']?.toString() ?? 'chat',
       clarificationMessage: data['clarification_message']?.toString(),
     );

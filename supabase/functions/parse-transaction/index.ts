@@ -1,4 +1,4 @@
-﻿import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -55,15 +55,20 @@ KATEGORI PENGELUARAN (expense):
 - 5017: Lain-lain
 
 ATURAN AKUNTANSI WAJIB:
-1. Normalisasi angka Indonesia: "25rb"/"25k" = 25000, "1,5jt"/"1.5jt" = 1500000, "350ribu" = 350000.
-2. Transfer antar akun ("transfer 500rb BCA ke GoPay") -> type = "transfer", category_code = null, category_name = null, account_name = akun asal, to_account_name = akun tujuan.
-3. Menabung ("nabung 1jt") -> type = "transfer", account_name = "Kas Tunai" (atau yang disebut), to_account_name = "Tabungan Darurat", category_code = null.
-4. Untuk foto struk, ambil total akhir yang dibayar, nama merchant, tanggal transaksi (YYYY-MM-DD), dan ringkas item penting ke dalam note.
-5. Berikan nilai confidence antara 0.0 sampai 1.0 berdasarkan kejelasan nominal, jenis, dan kategori.
-   - Jika nominal tidak ada/tidak terbaca -> amount = 0, confidence <= 0.4.
+1. Deteksi intent terlebih dahulu:
+   - "query": jika pengguna bertanya saldo, sisa uang, total pengeluaran, laporan, atau cara pakai aplikasi (BUKAN mencatat transaksi).
+     Untuk intent "query", JANGAN mengarang angka saldo; isi amount = 0, confidence = 0, dan tulis clarification_message singkat yang mengarahkan ke tab Dashboard atau Riwayat.
+   - "transaction": jika pengguna ingin mencatat pemasukan, pengeluaran, transfer, atau tabungan (atau mengirim foto struk).
+2. Normalisasi angka Indonesia: "25rb"/"25k" = 25000, "1,5jt"/"1.5jt" = 1500000, "350ribu" = 350000.
+3. Transfer antar akun ("transfer 500rb BCA ke GoPay") -> type = "transfer", category_code = null, category_name = null, account_name = akun asal, to_account_name = akun tujuan.
+4. Menabung ("nabung 1jt") -> type = "transfer", account_code = "1001" (atau yang disebut), account_name = "Kas Tunai" (atau yang disebut), to_account_code = "1008", to_account_name = "Tabungan Darurat", category_code = null, category_name = null.
+5. Untuk foto struk, ambil total akhir yang dibayar, nama merchant, tanggal transaksi (YYYY-MM-DD), dan ringkas item penting ke dalam note.
+6. Berikan nilai confidence antara 0.0 sampai 1.0 berdasarkan kejelasan nominal, jenis, akun, dan kategori.
+   - Jika nominal tidak ada atau tidak terbaca -> amount = 0, confidence <= 0.4.
 
 Kembalikan HANYA JSON valid dengan format:
 {
+  "intent": "transaction" | "query",
   "type": "income" | "expense" | "transfer",
   "amount": number,
   "account_code": string | null,
@@ -103,7 +108,10 @@ Deno.serve(async (req) => {
 
     const body: ParseRequest = await req.json();
     const text = body.text?.trim() ?? "";
-    const today = body.today ?? new Date().toISOString().slice(0, 10);
+    const today =
+      typeof body.today === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.today)
+        ? body.today
+        : new Date().toISOString().slice(0, 10);
 
     if (!text && !body.image_base64) {
       return new Response(
@@ -152,18 +160,140 @@ Deno.serve(async (req) => {
     }
 
     const geminiData = await geminiRes.json();
-    const rawContent =
-      geminiData?.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}";
-    const parsed = JSON.parse(rawContent);
+    const rawContent = String(
+      geminiData?.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}",
+    );
+    const cleanedJson = rawContent
+      .trim()
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/i, "");
 
-    const confidence = Number(parsed.confidence ?? 0);
-    const amount = Math.round(Number(parsed.amount ?? 0));
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(cleanedJson || "{}");
+    } catch {
+      return new Response(
+        JSON.stringify({
+          error: "Format JSON dari Gemini tidak valid",
+          detail: rawContent.slice(0, 300),
+        }),
+        { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    const intent = parsed.intent === "query" ? "query" : "transaction";
+    const inputMethod = body.image_base64 ? "receipt" : "chat";
+
+    if (intent === "query") {
+      const msg =
+        typeof parsed.clarification_message === "string" &&
+          parsed.clarification_message.trim().length > 0
+          ? parsed.clarification_message.trim()
+          : "Untuk melihat saldo, ringkasan bulanan, atau riwayat transaksi secara akurat, silakan buka tab Dashboard atau Riwayat.";
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          action: "clarify",
+          status: "needs_clarification",
+          data: {
+            intent: "query",
+            type: "expense",
+            amount: 0,
+            account_code: "1001",
+            account_name: "Kas Tunai",
+            to_account_code: null,
+            to_account_name: null,
+            category_code: null,
+            category_name: null,
+            merchant: null,
+            date: today,
+            note: text,
+            confidence: 0,
+            input_method: inputMethod,
+            clarification_message: msg,
+          },
+        }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    const allowedTypes = new Set(["income", "expense", "transfer"]);
+    const txType =
+      typeof parsed.type === "string" && allowedTypes.has(parsed.type)
+        ? parsed.type
+        : "expense";
+
+    const rawConf = Number(parsed.confidence ?? 0);
+    const confidence = Number.isFinite(rawConf)
+      ? Math.max(0, Math.min(1, rawConf))
+      : 0;
+
+    const rawAmount = Number(parsed.amount ?? 0);
+    const amount = Number.isFinite(rawAmount) && rawAmount > 0
+      ? Math.round(rawAmount)
+      : 0;
+
+    const accountCode =
+      typeof parsed.account_code === "string" && parsed.account_code.trim()
+        ? parsed.account_code.trim()
+        : "1001";
+    const accountName =
+      typeof parsed.account_name === "string" && parsed.account_name.trim()
+        ? parsed.account_name.trim()
+        : "Kas Tunai";
+
+    const toAccountCode =
+      txType === "transfer" && typeof parsed.to_account_code === "string" &&
+        parsed.to_account_code.trim()
+        ? parsed.to_account_code.trim()
+        : null;
+    const toAccountName =
+      txType === "transfer" && typeof parsed.to_account_name === "string" &&
+        parsed.to_account_name.trim()
+        ? parsed.to_account_name.trim()
+        : null;
+
+    const categoryCode =
+      txType === "transfer"
+        ? null
+        : (typeof parsed.category_code === "string" && parsed.category_code.trim()
+          ? parsed.category_code.trim()
+          : null);
+    const categoryName =
+      txType === "transfer"
+        ? null
+        : (typeof parsed.category_name === "string" && parsed.category_name.trim()
+          ? parsed.category_name.trim()
+          : null);
+
+    const sameAccount =
+      (toAccountCode !== null && toAccountCode === accountCode) ||
+      (toAccountName !== null &&
+        toAccountName.toLowerCase() === accountName.toLowerCase());
+    const transferIncomplete =
+      txType === "transfer" &&
+      ((toAccountCode === null && toAccountName === null) || sameAccount);
+
+    const txDate =
+      typeof parsed.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.date)
+        ? parsed.date
+        : today;
+
+    const merchant =
+      typeof parsed.merchant === "string" && parsed.merchant.trim()
+        ? parsed.merchant.trim()
+        : null;
+    const note =
+      typeof parsed.note === "string" && parsed.note.trim()
+        ? parsed.note.trim()
+        : text;
 
     // Aturan confidence scoring DuitKeluarga (Bagian 7.1)
     let action: "auto_save" | "confirm" | "clarify";
     let status: "confirmed" | "pending_review" | "needs_clarification";
 
-    if (amount > 0 && confidence >= 0.85) {
+    if (amount > 0 && confidence >= 0.85 && !transferIncomplete) {
       action = "auto_save";
       status = "confirmed";
     } else if (amount > 0 && confidence >= 0.6) {
@@ -174,30 +304,41 @@ Deno.serve(async (req) => {
       status = "needs_clarification";
     }
 
+    const parsedClarification =
+      typeof parsed.clarification_message === "string" &&
+        parsed.clarification_message.trim()
+        ? parsed.clarification_message.trim()
+        : null;
+
+    const clarificationMessage =
+      parsedClarification ??
+      (transferIncomplete
+        ? "Akun asal dan akun tujuan transfer belum lengkap atau sama. Tekan Ubah atau ketik contoh: \"transfer 500rb BCA ke GoPay\"."
+        : (action === "clarify"
+          ? "Bisa perjelas nominal atau jenis transaksinya? Contoh: \"beli kopi 25rb\""
+          : null));
+
     return new Response(
       JSON.stringify({
         success: true,
         action,
         status,
         data: {
-          type: parsed.type ?? "expense",
+          intent: "transaction",
+          type: txType,
           amount,
-          account_code: parsed.account_code ?? "1001",
-          account_name: parsed.account_name ?? "Kas Tunai",
-          to_account_code: parsed.to_account_code ?? null,
-          to_account_name: parsed.to_account_name ?? null,
-          category_code: parsed.category_code ?? null,
-          category_name: parsed.category_name ?? null,
-          merchant: parsed.merchant ?? null,
-          date: parsed.date ?? today,
-          note: parsed.note ?? text,
+          account_code: accountCode,
+          account_name: accountName,
+          to_account_code: toAccountCode,
+          to_account_name: toAccountName,
+          category_code: categoryCode,
+          category_name: categoryName,
+          merchant,
+          date: txDate,
+          note,
           confidence,
-          input_method: body.image_base64 ? "receipt" : "chat",
-          clarification_message:
-            parsed.clarification_message ??
-            (action === "clarify"
-              ? "Bisa perjelas nominal atau jenis transaksinya? Contoh: \"beli kopi 25rb\""
-              : null),
+          input_method: inputMethod,
+          clarification_message: clarificationMessage,
         },
       }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },

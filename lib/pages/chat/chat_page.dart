@@ -1,12 +1,14 @@
-﻿import 'dart:io';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import '../../models/account_model.dart';
 import '../../models/category_model.dart';
+import '../../models/transaction_model.dart';
 import '../../repositories/transaction_repository.dart';
 import '../../services/ai_parser_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/edit_transaction_sheet.dart';
 
 class ChatPage extends StatefulWidget {
   const ChatPage({super.key});
@@ -58,7 +60,7 @@ class _ChatPageState extends State<ChatPage> {
         _categories = results[1] as List<CategoryModel>;
       });
     } catch (_) {
-      // Tetap biarkan chat terbuka; data akan dicoba ulang saat menyimpan
+      // Tetap biarkan chat terbuka; data akan dicoba ulang saat menyimpan/ubah
     }
   }
 
@@ -81,8 +83,18 @@ class _ChatPageState extends State<ChatPage> {
     });
   }
 
-  AccountModel? _findAccount({String? code, String? name}) {
+  AccountModel? _findAccount({
+    String? id,
+    String? code,
+    String? name,
+    bool fallbackToFirst = true,
+  }) {
     if (_accounts.isEmpty) return null;
+    if (id != null && id.isNotEmpty) {
+      for (final a in _accounts) {
+        if (a.id == id) return a;
+      }
+    }
     if (code != null && code.isNotEmpty) {
       for (final a in _accounts) {
         if (a.code == code) return a;
@@ -97,18 +109,24 @@ class _ChatPageState extends State<ChatPage> {
         }
       }
     }
-    return _accounts.first;
+    return fallbackToFirst ? _accounts.first : null;
   }
 
   CategoryModel? _findCategory({
     required String type,
+    String? id,
     String? code,
     String? name,
   }) {
     if (type == 'transfer' || _categories.isEmpty) return null;
+    if (id != null && id.isNotEmpty) {
+      for (final c in _categories) {
+        if (c.id == id && c.type == type) return c;
+      }
+    }
     if (code != null && code.isNotEmpty) {
       for (final c in _categories) {
-        if (c.code == code) return c;
+        if (c.code == code && c.type == type) return c;
       }
     }
     if (name != null && name.isNotEmpty) {
@@ -127,12 +145,16 @@ class _ChatPageState extends State<ChatPage> {
     return null;
   }
 
-  Future<bool> _persistToSupabase(_ParsedTransaction parsed) async {
+  Future<_PersistResult> _persistToSupabase(_ParsedTransaction parsed) async {
     if (_accounts.isEmpty || _categories.isEmpty) {
       await _loadReferenceData();
     }
 
-    final fromAcc = _findAccount(code: parsed.accountCode, name: parsed.account);
+    final fromAcc = _findAccount(
+      id: parsed.accountId,
+      code: parsed.accountCode,
+      name: parsed.account,
+    );
     if (fromAcc == null) {
       throw Exception('Belum ada akun di database. Isi Saldo Awal dulu.');
     }
@@ -140,22 +162,27 @@ class _ChatPageState extends State<ChatPage> {
     String? toAccId;
     if (parsed.type == 'transfer') {
       final toAcc = _findAccount(
+        id: parsed.toAccountId,
         code: parsed.toAccountCode,
         name: parsed.toAccount,
+        fallbackToFirst: false,
       );
       if (toAcc == null || toAcc.id == fromAcc.id) {
-        throw Exception('Akun tujuan transfer harus berbeda dari akun asal.');
+        throw Exception(
+          'Pilih akun tujuan transfer yang valid dan berbeda lewat tombol Ubah.',
+        );
       }
       toAccId = toAcc.id;
     }
 
     final cat = _findCategory(
       type: parsed.type,
+      id: parsed.categoryId,
       code: parsed.categoryCode,
       name: parsed.category,
     );
 
-    await _repo.addTransaction(
+    final savedTx = await _repo.addTransaction(
       type: parsed.type,
       amount: parsed.amount,
       accountId: fromAcc.id,
@@ -168,7 +195,29 @@ class _ChatPageState extends State<ChatPage> {
       confidence: parsed.confidence,
       status: 'confirmed',
     );
-    return true;
+
+    String? attachedPath;
+    String? receiptError;
+    if (parsed.receiptFile != null) {
+      try {
+        final bytes = await parsed.receiptFile!.readAsBytes();
+        final fileName =
+            parsed.receiptFile!.path.split(Platform.pathSeparator).last;
+        attachedPath = await _repo.uploadReceiptAndAttach(
+          transactionId: savedTx.id,
+          bytes: bytes,
+          fileName: fileName,
+        );
+      } catch (e) {
+        receiptError = e.toString();
+      }
+    }
+
+    return _PersistResult(
+      transaction: savedTx,
+      attachmentUrl: attachedPath,
+      receiptError: receiptError,
+    );
   }
 
   Future<void> _sendTextMessage() async {
@@ -232,7 +281,7 @@ class _ChatPageState extends State<ChatPage> {
 
       if (!mounted) return;
 
-      if (result.action == 'clarify') {
+      if (result.intent == 'query' || result.action == 'clarify') {
         setState(() {
           _isProcessing = false;
           _messages.add(
@@ -248,30 +297,60 @@ class _ChatPageState extends State<ChatPage> {
         return;
       }
 
+      final fromAcc = _findAccount(
+        code: result.accountCode,
+        name: result.accountName,
+      );
+      final toAcc = result.type == 'transfer'
+          ? _findAccount(
+              code: result.toAccountCode,
+              name: result.toAccountName,
+              fallbackToFirst: false,
+            )
+          : null;
+      final cat = _findCategory(
+        type: result.type,
+        code: result.categoryCode,
+        name: result.categoryName,
+      );
+
       var parsed = _ParsedTransaction(
         type: result.type,
         amount: result.amount,
-        categoryCode: result.categoryCode,
-        category: result.categoryName ??
-            (result.type == 'transfer' ? 'Transfer Antar Akun' : 'Lain-lain'),
-        accountCode: result.accountCode,
-        account: result.accountName,
-        toAccountCode: result.toAccountCode,
-        toAccount: result.toAccountName,
+        accountId: fromAcc?.id,
+        accountCode: fromAcc?.code ?? result.accountCode,
+        account: fromAcc?.name ?? result.accountName,
+        toAccountId: toAcc?.id,
+        toAccountCode: toAcc?.code ?? result.toAccountCode,
+        toAccount: toAcc?.name ?? result.toAccountName,
+        categoryId: cat?.id,
+        categoryCode: cat?.code ?? result.categoryCode,
+        category: result.type == 'transfer'
+            ? 'Transfer Antar Akun'
+            : (cat?.name ?? result.categoryName ?? 'Lain-lain'),
         merchant: result.merchant,
         note: result.note,
         date: result.date,
         confidence: result.confidence,
         inputMethod: result.inputMethod,
-        isSaved: false,
+        receiptFile: imageFile,
       );
 
       bool saved = false;
       String? saveError;
+      String? receiptWarning;
       if (result.action == 'auto_save') {
         try {
-          saved = await _persistToSupabase(parsed);
-          parsed = parsed.copyWith(isSaved: saved);
+          final persisted = await _persistToSupabase(parsed);
+          saved = true;
+          receiptWarning = persisted.receiptError;
+          parsed = parsed.copyWith(
+            isSaved: true,
+            savedTransactionId: persisted.transaction.id,
+            attachmentUrl: persisted.attachmentUrl,
+            receiptUploadError: persisted.receiptError,
+            clearReceiptError: persisted.receiptError == null,
+          );
         } catch (e) {
           saveError = e.toString();
         }
@@ -284,10 +363,15 @@ class _ChatPageState extends State<ChatPage> {
           _ChatMessage(
             isUser: false,
             text: saved
-                ? 'Oke, transaksi langsung saya catat ke Supabase!'
+                ? (receiptWarning == null
+                    ? (parsed.attachmentUrl != null
+                        ? 'Oke, transaksi dan foto struk langsung saya simpan ke Buku Kas Keluarga!'
+                        : 'Oke, transaksi langsung saya catat ke Buku Kas Keluarga!')
+                    : 'Transaksi sudah dicatat, tapi foto struk gagal diunggah. Tekan "Coba Upload Struk" pada kartu di bawah.')
                 : (saveError != null
-                    ? 'AI berhasil membaca transaksi, tapi gagal auto-save ($saveError). Silakan cek & tekan Simpan.'
-                    : 'Cek dulu detail transaksi ini sebelum disimpan:'),
+                    ? 'AI berhasil membaca transaksi, tapi gagal auto-save ($saveError). Silakan klik Ubah atau Simpan.'
+                    : (result.clarificationMessage ??
+                        'Cek dulu detail transaksi ini sebelum disimpan:')),
             parsed: parsed,
             timestamp: DateTime.now(),
           ),
@@ -339,8 +423,10 @@ class _ChatPageState extends State<ChatPage> {
               ListTile(
                 leading: const CircleAvatar(
                   backgroundColor: Color(0xFFE8F0FE),
-                  child: Icon(Icons.photo_library_rounded,
-                      color: AppTheme.transferColor),
+                  child: Icon(
+                    Icons.photo_library_rounded,
+                    color: AppTheme.transferColor,
+                  ),
                 ),
                 title: const Text('Pilih dari Galeri'),
                 subtitle: const Text('Upload foto struk atau bukti transfer'),
@@ -356,43 +442,397 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
-  Future<void> _confirmTransaction(int index) async {
-    final msg = _messages[index];
-    if (msg.parsed == null || msg.parsed!.isSaving || msg.parsed!.isSaved) {
+  Future<void> _editTransaction(int index) async {
+    final current = _messages[index].parsed;
+    if (current == null || current.isSaving || current.isCancelled) {
+      return;
+    }
+
+    if (_accounts.isEmpty || _categories.isEmpty) {
+      await _loadReferenceData();
+    }
+    if (!mounted) return;
+    if (_accounts.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: AppTheme.expenseColor,
+          content: Text('Belum ada akun di database. Isi Saldo Awal dulu.'),
+        ),
+      );
+      return;
+    }
+
+    final initialFrom = _findAccount(
+      id: current.accountId,
+      code: current.accountCode,
+      name: current.account,
+    );
+    final initialTo = current.type == 'transfer'
+        ? _findAccount(
+            id: current.toAccountId,
+            code: current.toAccountCode,
+            name: current.toAccount,
+            fallbackToFirst: false,
+          )
+        : null;
+    final initialCat = _findCategory(
+      type: current.type,
+      id: current.categoryId,
+      code: current.categoryCode,
+      name: current.category,
+    );
+
+    final isEditingSaved =
+        current.isSaved && (current.savedTransactionId?.isNotEmpty ?? false);
+
+    final edited = await showEditTransactionSheet(
+      context,
+      initial: EditableTransactionDraft(
+        type: current.type,
+        amount: current.amount,
+        accountId: initialFrom?.id,
+        toAccountId: initialTo?.id,
+        categoryId: initialCat?.id,
+        date: current.date,
+        merchant: current.merchant,
+        note: current.note,
+      ),
+      accounts: _accounts,
+      categories: _categories,
+      title: isEditingSaved ? 'Ubah Transaksi' : 'Ubah Draft Transaksi',
+      submitLabel: isEditingSaved ? 'Simpan Perubahan' : 'Terapkan Perubahan',
+    );
+
+    if (edited == null || !mounted) return;
+
+    final newFrom = _findAccount(id: edited.accountId);
+    final newTo = edited.type == 'transfer'
+        ? _findAccount(id: edited.toAccountId, fallbackToFirst: false)
+        : null;
+    final newCat = edited.type == 'transfer'
+        ? null
+        : _findCategory(type: edited.type, id: edited.categoryId);
+
+    if (newFrom == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: AppTheme.expenseColor,
+          content: Text('Akun sumber tidak valid.'),
+        ),
+      );
+      return;
+    }
+    if (edited.type == 'transfer' && (newTo == null || newTo.id == newFrom.id)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: AppTheme.expenseColor,
+          content: Text('Pilih akun tujuan yang berbeda untuk transfer.'),
+        ),
+      );
+      return;
+    }
+
+    if (isEditingSaved) {
+      setState(() {
+        _messages[index] = _messages[index].copyWith(
+          parsed: (_messages[index].parsed ?? current).copyWith(isSaving: true),
+        );
+      });
+
+      try {
+        await _repo.updateTransaction(
+          id: current.savedTransactionId!,
+          type: edited.type,
+          amount: edited.amount,
+          accountId: newFrom.id,
+          toAccountId: edited.type == 'transfer' ? newTo?.id : null,
+          categoryId: edited.type == 'transfer' ? null : newCat?.id,
+          transactionDate: edited.date,
+          merchant: edited.merchant,
+          note: edited.note,
+        );
+        if (!mounted) return;
+        setState(() {
+          _messages[index] = _messages[index].copyWith(
+            parsed: _ParsedTransaction(
+              type: edited.type,
+              amount: edited.amount,
+              accountId: newFrom.id,
+              accountCode: newFrom.code,
+              account: newFrom.name,
+              toAccountId: edited.type == 'transfer' ? newTo?.id : null,
+              toAccountCode: edited.type == 'transfer' ? newTo?.code : null,
+              toAccount: edited.type == 'transfer' ? newTo?.name : null,
+              categoryId: edited.type == 'transfer' ? null : newCat?.id,
+              categoryCode: edited.type == 'transfer' ? null : newCat?.code,
+              category: edited.type == 'transfer'
+                  ? 'Transfer Antar Akun'
+                  : (newCat?.name ?? 'Lain-lain'),
+              merchant: edited.merchant,
+              note: edited.note ?? '',
+              date: edited.date,
+              confidence: current.confidence,
+              inputMethod: current.inputMethod,
+              receiptFile: current.receiptFile,
+              savedTransactionId: current.savedTransactionId,
+              attachmentUrl: current.attachmentUrl,
+              receiptUploadError: current.receiptUploadError,
+              isSaved: true,
+              isSaving: false,
+            ),
+          );
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: AppTheme.primary,
+            content: Text('Perubahan transaksi berhasil disimpan!'),
+          ),
+        );
+      } catch (e) {
+        if (!mounted) return;
+        setState(() {
+          _messages[index] = _messages[index].copyWith(
+            parsed: (_messages[index].parsed ?? current).copyWith(isSaving: false),
+          );
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.expenseColor,
+            content: Text('Gagal memperbarui transaksi: $e'),
+          ),
+        );
+      }
       return;
     }
 
     setState(() {
-      _messages[index] = msg.copyWith(
-        parsed: msg.parsed!.copyWith(isSaving: true),
+      _messages[index] = _messages[index].copyWith(
+        parsed: _ParsedTransaction(
+          type: edited.type,
+          amount: edited.amount,
+          accountId: newFrom.id,
+          accountCode: newFrom.code,
+          account: newFrom.name,
+          toAccountId: edited.type == 'transfer' ? newTo?.id : null,
+          toAccountCode: edited.type == 'transfer' ? newTo?.code : null,
+          toAccount: edited.type == 'transfer' ? newTo?.name : null,
+          categoryId: edited.type == 'transfer' ? null : newCat?.id,
+          categoryCode: edited.type == 'transfer' ? null : newCat?.code,
+          category: edited.type == 'transfer'
+              ? 'Transfer Antar Akun'
+              : (newCat?.name ?? 'Lain-lain'),
+          merchant: edited.merchant,
+          note: edited.note ?? '',
+          date: edited.date,
+          confidence: current.confidence,
+          inputMethod: current.inputMethod,
+          receiptFile: current.receiptFile,
+        ),
+      );
+    });
+  }
+
+  Future<void> _retryUploadReceipt(int index) async {
+    final current = _messages[index].parsed;
+    if (current == null ||
+        !current.isSaved ||
+        current.savedTransactionId == null ||
+        current.receiptFile == null ||
+        current.attachmentUrl != null ||
+        current.isUploadingReceipt) {
+      return;
+    }
+
+    setState(() {
+      _messages[index] = _messages[index].copyWith(
+        parsed: current.copyWith(isUploadingReceipt: true),
       );
     });
 
     try {
-      await _persistToSupabase(msg.parsed!);
+      final bytes = await current.receiptFile!.readAsBytes();
+      final fileName =
+          current.receiptFile!.path.split(Platform.pathSeparator).last;
+      final path = await _repo.uploadReceiptAndAttach(
+        transactionId: current.savedTransactionId!,
+        bytes: bytes,
+        fileName: fileName,
+      );
       if (!mounted) return;
       setState(() {
-        _messages[index] = msg.copyWith(
-          parsed: msg.parsed!.copyWith(isSaved: true, isSaving: false),
+        final latest = _messages[index].parsed ?? current;
+        _messages[index] = _messages[index].copyWith(
+          parsed: latest.copyWith(
+            attachmentUrl: path,
+            isUploadingReceipt: false,
+            clearReceiptError: true,
+          ),
         );
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Transaksi berhasil disimpan ke Supabase!'),
           backgroundColor: AppTheme.primary,
+          content: Text('Foto struk berhasil diunggah ke penyimpanan privat!'),
         ),
       );
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _messages[index] = msg.copyWith(
-          parsed: msg.parsed!.copyWith(isSaving: false),
+        final latest = _messages[index].parsed ?? current;
+        _messages[index] = _messages[index].copyWith(
+          parsed: latest.copyWith(
+            isUploadingReceipt: false,
+            receiptUploadError: e.toString(),
+          ),
+        );
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppTheme.expenseColor,
+          content: Text('Upload struk masih gagal: $e'),
+        ),
+      );
+    }
+  }
+
+  void _cancelPendingTransaction(int index) {
+    final current = _messages[index].parsed;
+    if (current == null || current.isSaved || current.isSaving || current.isCancelled) {
+      return;
+    }
+    setState(() {
+      _messages[index] = _messages[index].copyWith(
+        parsed: current.copyWith(isCancelled: true),
+      );
+    });
+  }
+
+  Future<void> _confirmTransaction(int index) async {
+    final current = _messages[index].parsed;
+    if (current == null || current.isSaving || current.isSaved || current.isCancelled) {
+      return;
+    }
+
+    setState(() {
+      _messages[index] = _messages[index].copyWith(
+        parsed: current.copyWith(isSaving: true),
+      );
+    });
+
+    try {
+      final persisted = await _persistToSupabase(current);
+      if (!mounted) return;
+      setState(() {
+        _messages[index] = _messages[index].copyWith(
+          parsed: current.copyWith(
+            isSaved: true,
+            isSaving: false,
+            savedTransactionId: persisted.transaction.id,
+            attachmentUrl: persisted.attachmentUrl,
+            receiptUploadError: persisted.receiptError,
+            clearReceiptError: persisted.receiptError == null,
+          ),
+        );
+      });
+
+      if (persisted.receiptError != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFFD97706),
+            content: Text(
+              'Transaksi tersimpan, tapi foto struk gagal diunggah: ${persisted.receiptError}',
+            ),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.primary,
+            content: Text(
+              persisted.attachmentUrl != null
+                  ? 'Transaksi dan foto struk berhasil disimpan!'
+                  : 'Transaksi berhasil disimpan ke Supabase!',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _messages[index] = _messages[index].copyWith(
+          parsed: current.copyWith(isSaving: false),
         );
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Gagal menyimpan transaksi: $e'),
           backgroundColor: AppTheme.expenseColor,
+        ),
+      );
+    }
+  }
+
+  Future<void> _deleteSavedTransaction(int index) async {
+    final current = _messages[index].parsed;
+    final txId = current?.savedTransactionId;
+    if (current == null || !current.isSaved || txId == null || txId.isEmpty) {
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Hapus transaksi?'),
+        content: const Text(
+          'Transaksi (dan lampiran struknya jika ada) akan dihapus dari Buku Kas Keluarga.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.expenseColor,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await _repo.deleteTransaction(txId);
+      if (current.attachmentUrl != null && current.attachmentUrl!.isNotEmpty) {
+        try {
+          await _repo.deleteReceiptFile(current.attachmentUrl);
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      setState(() {
+        final latest = _messages[index].parsed ?? current;
+        _messages[index] = _messages[index].copyWith(
+          parsed: latest.copyWith(
+            isSaved: false,
+            isCancelled: true,
+            clearSavedId: true,
+            clearAttachmentUrl: true,
+            clearReceiptError: true,
+          ),
+        );
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Transaksi berhasil dihapus.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppTheme.expenseColor,
+          content: Text('Gagal menghapus transaksi: $e'),
         ),
       );
     }
@@ -501,6 +941,10 @@ class _ChatPageState extends State<ChatPage> {
               parsed: msg.parsed!,
               formattedAmount: _currency.format(msg.parsed!.amount),
               onSave: () => _confirmTransaction(index),
+              onEdit: () => _editTransaction(index),
+              onRetryUpload: () => _retryUploadReceipt(index),
+              onCancel: () => _cancelPendingTransaction(index),
+              onDelete: () => _deleteSavedTransaction(index),
             ),
           ],
         ],
@@ -521,8 +965,10 @@ class _ChatPageState extends State<ChatPage> {
           children: [
             IconButton(
               onPressed: _showImageSourceSheet,
-              icon: const Icon(Icons.camera_alt_rounded,
-                  color: AppTheme.primary),
+              icon: const Icon(
+                Icons.camera_alt_rounded,
+                color: AppTheme.primary,
+              ),
               tooltip: 'Foto Struk',
             ),
             Expanded(
@@ -603,11 +1049,19 @@ class _ConfirmationCard extends StatelessWidget {
   final _ParsedTransaction parsed;
   final String formattedAmount;
   final VoidCallback onSave;
+  final VoidCallback onEdit;
+  final VoidCallback onRetryUpload;
+  final VoidCallback onCancel;
+  final VoidCallback onDelete;
 
   const _ConfirmationCard({
     required this.parsed,
     required this.formattedAmount,
     required this.onSave,
+    required this.onEdit,
+    required this.onRetryUpload,
+    required this.onCancel,
+    required this.onDelete,
   });
 
   Color get _typeColor {
@@ -622,11 +1076,140 @@ class _ConfirmationCard extends StatelessWidget {
     return 'Pengeluaran';
   }
 
+  Color get _confidenceColor {
+    if (parsed.confidence >= 0.85) return AppTheme.primary;
+    if (parsed.confidence >= 0.60) return const Color(0xFFD97706);
+    return AppTheme.expenseColor;
+  }
+
+  String get _confidenceLabel {
+    final pct = (parsed.confidence * 100).round();
+    if (parsed.confidence >= 0.85) return 'AI $pct%';
+    if (parsed.confidence >= 0.60) return 'Perlu Cek • $pct%';
+    return 'Rendah • $pct%';
+  }
+
+  Widget? _buildReceiptStatus() {
+    if (parsed.attachmentUrl != null && parsed.attachmentUrl!.isNotEmpty) {
+      return const Padding(
+        padding: EdgeInsets.only(top: 6),
+        child: Row(
+          children: [
+            Icon(Icons.verified_rounded, size: 14, color: AppTheme.primary),
+            SizedBox(width: 5),
+            Expanded(
+              child: Text(
+                'Struk tersimpan di penyimpanan privat',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.primary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (parsed.isUploadingReceipt) {
+      return const Padding(
+        padding: EdgeInsets.only(top: 6),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 12,
+              height: 12,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: AppTheme.primary,
+              ),
+            ),
+            SizedBox(width: 6),
+            Text(
+              'Mengunggah foto struk...',
+              style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (parsed.isSaved &&
+        parsed.receiptFile != null &&
+        parsed.receiptUploadError != null) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(
+                  Icons.warning_amber_rounded,
+                  size: 14,
+                  color: Color(0xFFD97706),
+                ),
+                SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    'Foto struk belum terunggah',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFFD97706),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            TextButton.icon(
+              onPressed: onRetryUpload,
+              icon: const Icon(Icons.cloud_upload_outlined, size: 16),
+              label: const Text('Coba Upload Struk'),
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFFD97706),
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (!parsed.isSaved && !parsed.isCancelled && parsed.receiptFile != null) {
+      return const Padding(
+        padding: EdgeInsets.only(top: 6),
+        child: Row(
+          children: [
+            Icon(
+              Icons.receipt_long_rounded,
+              size: 14,
+              color: AppTheme.textSecondary,
+            ),
+            SizedBox(width: 5),
+            Expanded(
+              child: Text(
+                'Foto struk akan diunggah otomatis saat disimpan',
+                style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final accountText = parsed.type == 'transfer' && parsed.toAccount != null
-        ? '${parsed.account} → ${parsed.toAccount}'
+    final accountText = parsed.type == 'transfer'
+        ? '${parsed.account} → ${parsed.toAccount ?? '(pilih tujuan)'}'
         : parsed.account;
+    final receiptStatus = _buildReceiptStatus();
 
     return Container(
       width: MediaQuery.of(context).size.width * 0.84,
@@ -661,12 +1244,19 @@ class _ConfirmationCard extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              Text(
-                'AI ${(parsed.confidence * 100).round()}%',
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textSecondary,
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: _confidenceColor.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  _confidenceLabel,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: _confidenceColor,
+                  ),
                 ),
               ),
             ],
@@ -677,7 +1267,10 @@ class _ConfirmationCard extends StatelessWidget {
             style: TextStyle(
               fontSize: 22,
               fontWeight: FontWeight.w800,
-              color: _typeColor,
+              color: parsed.isCancelled ? AppTheme.textSecondary : _typeColor,
+              decoration: parsed.isCancelled
+                  ? TextDecoration.lineThrough
+                  : TextDecoration.none,
             ),
           ),
           const SizedBox(height: 8),
@@ -689,52 +1282,147 @@ class _ConfirmationCard extends StatelessWidget {
             label: 'Tanggal',
             value: DateFormat('d MMM yyyy', 'id_ID').format(parsed.date),
           ),
+          if (parsed.note.isNotEmpty)
+            _DetailRow(label: 'Catatan', value: parsed.note),
+          if (receiptStatus != null) receiptStatus,
           const SizedBox(height: 12),
-          if (parsed.isSaved)
+          if (parsed.isCancelled)
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 10),
+              padding: const EdgeInsets.symmetric(vertical: 9),
               decoration: BoxDecoration(
-                color: AppTheme.primary.withValues(alpha: 0.10),
+                color: const Color(0xFFF1F5F9),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.check_circle_rounded,
-                      size: 18, color: AppTheme.primary),
-                  SizedBox(width: 6),
-                  Text(
-                    'Tersimpan di Buku Kas Keluarga',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: AppTheme.primary,
-                    ),
+              child: const Center(
+                child: Text(
+                  'Dibatalkan / Dihapus',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.textSecondary,
                   ),
-                ],
-              ),
-            )
-          else
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: parsed.isSaving ? null : onSave,
-                icon: parsed.isSaving
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Icon(Icons.check_rounded, size: 18),
-                label: Text(parsed.isSaving ? 'Menyimpan...' : 'Simpan'),
-                style: ElevatedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
                 ),
               ),
+            )
+          else if (parsed.isSaved)
+            Column(
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 9,
+                    horizontal: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primary.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.check_circle_rounded,
+                        size: 17,
+                        color: AppTheme.primary,
+                      ),
+                      SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          'Tersimpan di Buku Kas Keluarga',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.primary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (parsed.savedTransactionId != null) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: parsed.isSaving ? null : onEdit,
+                          icon: const Icon(Icons.edit_rounded, size: 16),
+                          label: const Text('Ubah'),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 9),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: parsed.isSaving ? null : onDelete,
+                          icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                          label: const Text('Hapus'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppTheme.expenseColor,
+                            side: const BorderSide(color: AppTheme.expenseColor),
+                            padding: const EdgeInsets.symmetric(vertical: 9),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            )
+          else
+            Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: parsed.isSaving ? null : onEdit,
+                        icon: const Icon(Icons.edit_rounded, size: 17),
+                        label: const Text('Ubah'),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 2,
+                      child: ElevatedButton.icon(
+                        onPressed: parsed.isSaving ? null : onSave,
+                        icon: parsed.isSaving
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.check_rounded, size: 18),
+                        label: Text(parsed.isSaving ? 'Menyimpan...' : 'Simpan'),
+                        style: ElevatedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: parsed.isSaving ? null : onCancel,
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppTheme.textSecondary,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: const Text('Batalkan'),
+                  ),
+                ),
+              ],
             ),
         ],
       ),
@@ -753,6 +1441,7 @@ class _DetailRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
             width: 72,
@@ -806,62 +1495,112 @@ class _ChatMessage {
   }
 }
 
+class _PersistResult {
+  final TransactionModel transaction;
+  final String? attachmentUrl;
+  final String? receiptError;
+
+  const _PersistResult({
+    required this.transaction,
+    this.attachmentUrl,
+    this.receiptError,
+  });
+}
+
 class _ParsedTransaction {
   final String type;
   final int amount;
-  final String? categoryCode;
-  final String category;
+  final String? accountId;
   final String accountCode;
   final String account;
+  final String? toAccountId;
   final String? toAccountCode;
   final String? toAccount;
+  final String? categoryId;
+  final String? categoryCode;
+  final String category;
   final String? merchant;
   final String note;
   final DateTime date;
   final double confidence;
   final String inputMethod;
+  final File? receiptFile;
+  final String? savedTransactionId;
+  final String? attachmentUrl;
+  final String? receiptUploadError;
+  final bool isUploadingReceipt;
   final bool isSaved;
   final bool isSaving;
+  final bool isCancelled;
 
   const _ParsedTransaction({
     required this.type,
     required this.amount,
-    this.categoryCode,
-    required this.category,
+    this.accountId,
     required this.accountCode,
     required this.account,
+    this.toAccountId,
     this.toAccountCode,
     this.toAccount,
+    this.categoryId,
+    this.categoryCode,
+    required this.category,
     this.merchant,
     required this.note,
     required this.date,
     required this.confidence,
     required this.inputMethod,
+    this.receiptFile,
+    this.savedTransactionId,
+    this.attachmentUrl,
+    this.receiptUploadError,
+    this.isUploadingReceipt = false,
     this.isSaved = false,
     this.isSaving = false,
+    this.isCancelled = false,
   });
 
-  _ParsedTransaction copyWith({bool? isSaved, bool? isSaving}) {
+  _ParsedTransaction copyWith({
+    String? savedTransactionId,
+    bool clearSavedId = false,
+    String? attachmentUrl,
+    bool clearAttachmentUrl = false,
+    String? receiptUploadError,
+    bool clearReceiptError = false,
+    bool? isUploadingReceipt,
+    bool? isSaved,
+    bool? isSaving,
+    bool? isCancelled,
+  }) {
     return _ParsedTransaction(
       type: type,
       amount: amount,
-      categoryCode: categoryCode,
-      category: category,
+      accountId: accountId,
       accountCode: accountCode,
       account: account,
+      toAccountId: toAccountId,
       toAccountCode: toAccountCode,
       toAccount: toAccount,
+      categoryId: categoryId,
+      categoryCode: categoryCode,
+      category: category,
       merchant: merchant,
       note: note,
       date: date,
       confidence: confidence,
       inputMethod: inputMethod,
+      receiptFile: receiptFile,
+      savedTransactionId:
+          clearSavedId ? null : (savedTransactionId ?? this.savedTransactionId),
+      attachmentUrl:
+          clearAttachmentUrl ? null : (attachmentUrl ?? this.attachmentUrl),
+      receiptUploadError: clearReceiptError
+          ? null
+          : (receiptUploadError ?? this.receiptUploadError),
+      isUploadingReceipt: isUploadingReceipt ?? this.isUploadingReceipt,
       isSaved: isSaved ?? this.isSaved,
       isSaving: isSaving ?? this.isSaving,
+      isCancelled: isCancelled ?? this.isCancelled,
     );
   }
 }
-
-
-
-
