@@ -1,7 +1,8 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../../models/account_model.dart';
 import '../../models/transaction_model.dart';
 import '../../repositories/transaction_repository.dart';
@@ -31,6 +32,7 @@ class _DashboardPageState extends State<DashboardPage> {
     totalBalance: 0,
   );
   List<AccountModel> _accounts = [];
+  List<AccountModel> _liabilityAccounts = [];
   List<_CategoryTotal> _topExpenses = [];
   List<TransactionModel> _recentTransactions = [];
   List<_MonthlyBarData> _monthlyBars = [];
@@ -52,8 +54,7 @@ class _DashboardPageState extends State<DashboardPage> {
       if (user == null) {
         setState(() {
           _isLoading = false;
-          _errorMessage =
-              'Belum login ke akun DuitKeluarga. Silakan login terlebih dahulu agar saldo asli dapat dimuat.';
+          _errorMessage = 'Belum login ke akun DuitKeluarga. Silakan login terlebih dahulu agar saldo asli dapat dimuat.';
         });
         return;
       }
@@ -73,8 +74,12 @@ class _DashboardPageState extends State<DashboardPage> {
       ]);
 
       final summary = results[0] as MonthlySummary;
-      final accounts = (results[1] as List<AccountModel>)
+      final allAccounts = results[1] as List<AccountModel>;
+      final accounts = allAccounts
           .where((a) => a.accountGroup == 'asset')
+          .toList();
+      final liabilityAccounts = allAccounts
+          .where((a) => a.accountGroup == 'liability')
           .toList();
       final allTxs = results[2] as List<TransactionModel>;
 
@@ -120,21 +125,22 @@ class _DashboardPageState extends State<DashboardPage> {
         }
       }
 
-      final topExpenses = expenseMap.entries
-          .map((e) => _CategoryTotal(name: e.key, amount: e.value))
-          .toList()
-        ..sort((a, b) => b.amount.compareTo(a.amount));
+      final topExpenses =
+          expenseMap.entries
+              .map((e) => _CategoryTotal(name: e.key, amount: e.value))
+              .toList()
+            ..sort((a, b) => b.amount.compareTo(a.amount));
 
       if (!mounted) return;
       setState(() {
         _summary = summary;
         _accounts = accounts;
+        _liabilityAccounts = liabilityAccounts;
         _topExpenses = topExpenses.take(5).toList();
-        _recentTransactions = (currentMonthTxs.isNotEmpty
-                ? currentMonthTxs
-                : allTxs)
-            .take(5)
-            .toList();
+        _recentTransactions =
+            (currentMonthTxs.isNotEmpty ? currentMonthTxs : allTxs)
+                .take(5)
+                .toList();
         _monthlyBars = bars;
         _isLoading = false;
       });
@@ -147,7 +153,7 @@ class _DashboardPageState extends State<DashboardPage> {
     }
   }
 
-    Future<void> _exportMonthlyPdf() async {
+  Future<void> _exportMonthlyPdf() async {
     try {
       final now = DateTime.now();
       final start = DateTime(now.year, now.month, 1);
@@ -183,6 +189,14 @@ class _DashboardPageState extends State<DashboardPage> {
         return Icons.savings_rounded;
       case 'Investasi':
         return Icons.trending_up_rounded;
+      case 'Kartu Kredit':
+        return Icons.credit_card_rounded;
+      case 'Cicilan & KPR':
+        return Icons.home_work_rounded;
+      case 'Cicilan Kendaraan':
+        return Icons.directions_car_rounded;
+      case 'Utang Lain':
+        return Icons.receipt_long_rounded;
       default:
         return Icons.account_balance_rounded;
     }
@@ -209,7 +223,7 @@ class _DashboardPageState extends State<DashboardPage> {
           ],
         ),
         actions: [
-                    IconButton(
+          IconButton(
             onPressed: _isLoading ? null : _exportMonthlyPdf,
             icon: const Icon(Icons.picture_as_pdf_rounded),
             tooltip: 'Export PDF Bulan Ini',
@@ -302,6 +316,77 @@ class _DashboardPageState extends State<DashboardPage> {
                   letterSpacing: -0.5,
                 ),
               ),
+              if (_liabilityAccounts.isNotEmpty ||
+                  _summary.totalLiability != 0) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Total Hutang',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Color(0xFFCBD5E1),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              _currency.format(_summary.totalLiability),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFFFCA5A5),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            const Text(
+                              'Kekayaan Bersih',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Color(0xFFCBD5E1),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              _currency.format(_summary.netWorth),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: _summary.netWorth >= 0
+                                    ? const Color(0xFF34D399)
+                                    : const Color(0xFFFCA5A5),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 18),
               Row(
                 children: [
@@ -434,6 +519,90 @@ class _DashboardPageState extends State<DashboardPage> {
             ),
           ),
         const SizedBox(height: 20),
+
+        if (_liabilityAccounts.isNotEmpty) ...[
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Hutang / Kewajiban',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+              Text(
+                _currency.format(_summary.totalLiability),
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.expenseColor,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 98,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _liabilityAccounts.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 10),
+              itemBuilder: (context, index) {
+                final acc = _liabilityAccounts[index];
+                return Container(
+                  width: 152,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFFFECACA)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            _accountIcon(acc.subGroup),
+                            size: 18,
+                            color: AppTheme.expenseColor,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              acc.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        _currency.format(acc.currentBalance),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.expenseColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 20),
+        ],
 
         // 4. Pengeluaran Terbesar Bulan Ini
         const Text(
@@ -568,8 +737,8 @@ class _DashboardPageState extends State<DashboardPage> {
           isIncome
               ? Icons.arrow_downward_rounded
               : (isTransfer
-                  ? Icons.swap_horiz_rounded
-                  : Icons.arrow_upward_rounded),
+                    ? Icons.swap_horiz_rounded
+                    : Icons.arrow_upward_rounded),
           color: color,
           size: 20,
         ),
@@ -625,8 +794,9 @@ class _IncomeExpenseBarChart extends StatelessWidget {
       if (b.expense > maxVal) maxVal = b.expense;
     }
     final isEmpty = maxVal == 0;
-    final netColor =
-        netThisMonth >= 0 ? AppTheme.incomeColor : AppTheme.expenseColor;
+    final netColor = netThisMonth >= 0
+        ? AppTheme.incomeColor
+        : AppTheme.expenseColor;
     final netPrefix = netThisMonth >= 0 ? '+' : '';
 
     return Card(
@@ -638,15 +808,9 @@ class _IncomeExpenseBarChart extends StatelessWidget {
             // Legenda + Arus Kas Bersih Bulan Ini
             Row(
               children: [
-                const _LegendDot(
-                  color: AppTheme.incomeColor,
-                  label: 'Masuk',
-                ),
+                const _LegendDot(color: AppTheme.incomeColor, label: 'Masuk'),
                 const SizedBox(width: 12),
-                const _LegendDot(
-                  color: AppTheme.expenseColor,
-                  label: 'Keluar',
-                ),
+                const _LegendDot(color: AppTheme.expenseColor, label: 'Keluar'),
                 const Spacer(),
                 Flexible(
                   child: Text(
@@ -800,10 +964,7 @@ class _MonthlyBarData {
   int income = 0;
   int expense = 0;
 
-  _MonthlyBarData({
-    required this.key,
-    required this.label,
-  });
+  _MonthlyBarData({required this.key, required this.label});
 }
 
 class _SummaryPill extends StatelessWidget {
@@ -871,5 +1032,3 @@ class _CategoryTotal {
 
   const _CategoryTotal({required this.name, required this.amount});
 }
-
-

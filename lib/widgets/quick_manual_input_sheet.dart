@@ -1,5 +1,6 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+
 import '../models/account_model.dart';
 import '../models/category_model.dart';
 import '../repositories/transaction_repository.dart';
@@ -65,9 +66,11 @@ class _QuickManualInputSheetState extends State<QuickManualInputSheet> {
         _repo.getAccountsWithBalances(),
         _repo.getCategories(),
       ]);
-      final accounts = (results[0] as List<AccountModel>)
-          .where((a) => a.accountGroup == 'asset')
-          .toList();
+      final allAccounts = results[0] as List<AccountModel>;
+      final accounts = [
+        ...allAccounts.where((a) => a.accountGroup == 'asset'),
+        ...allAccounts.where((a) => a.accountGroup == 'liability'),
+      ];
       final categories = results[1] as List<CategoryModel>;
 
       if (!mounted) return;
@@ -168,9 +171,7 @@ class _QuickManualInputSheetState extends State<QuickManualInputSheet> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: AppTheme.primary,
-          content: Text(
-            'Tersimpan: ${_currency.format(_amountValue)}',
-          ),
+          content: Text('Tersimpan: ${_currency.format(_amountValue)}'),
         ),
       );
     } catch (e) {
@@ -188,13 +189,12 @@ class _QuickManualInputSheetState extends State<QuickManualInputSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final activeCategories =
-        _categories.where((c) => c.type == _type).toList();
+    final activeCategories = _categories.where((c) => c.type == _type).toList();
     final typeColor = _type == 'income'
         ? AppTheme.incomeColor
         : (_type == 'transfer'
-            ? AppTheme.transferColor
-            : AppTheme.expenseColor);
+              ? AppTheme.transferColor
+              : AppTheme.expenseColor);
 
     return SafeArea(
       child: Padding(
@@ -212,170 +212,172 @@ class _QuickManualInputSheetState extends State<QuickManualInputSheet> {
                 ),
               )
             : _error != null
-                ? SizedBox(
-                    height: 180,
-                    child: Center(
-                      child: Text(
-                        _error!,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: AppTheme.expenseColor),
+            ? SizedBox(
+                height: 180,
+                child: Center(
+                  child: Text(
+                    _error!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: AppTheme.expenseColor),
+                  ),
+                ),
+              )
+            : SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFCBD5E1),
+                        borderRadius: BorderRadius.circular(4),
                       ),
                     ),
-                  )
-                : SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
+                    // Switch Jenis Transaksi
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(value: 'expense', label: Text('Keluar')),
+                        ButtonSegment(value: 'income', label: Text('Masuk')),
+                        ButtonSegment(
+                          value: 'transfer',
+                          label: Text('Transfer'),
+                        ),
+                      ],
+                      selected: {_type},
+                      onSelectionChanged: (sel) {
+                        setState(() {
+                          _type = sel.first;
+                          _syncDefaultCategory();
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Tampilan Nominal Besar
+                    Text(
+                      _currency.format(_amountValue),
+                      style: TextStyle(
+                        fontSize: 34,
+                        fontWeight: FontWeight.w800,
+                        color: typeColor,
+                        letterSpacing: -0.5,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Dropdown Akun
+                    Row(
                       children: [
-                        Container(
-                          width: 40,
-                          height: 4,
-                          margin: const EdgeInsets.only(bottom: 14),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFCBD5E1),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                        ),
-                        // Switch Jenis Transaksi
-                        SegmentedButton<String>(
-                          segments: const [
-                            ButtonSegment(
-                              value: 'expense',
-                              label: Text('Keluar'),
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            initialValue: _selectedAccountId,
+                            isExpanded: true,
+                            decoration: InputDecoration(
+                              labelText: _type == 'transfer'
+                                  ? 'Dari Akun'
+                                  : 'Akun',
+                              isDense: true,
                             ),
-                            ButtonSegment(
-                              value: 'income',
-                              label: Text('Masuk'),
-                            ),
-                            ButtonSegment(
-                              value: 'transfer',
-                              label: Text('Transfer'),
-                            ),
-                          ],
-                          selected: {_type},
-                          onSelectionChanged: (sel) {
-                            setState(() {
-                              _type = sel.first;
-                              _syncDefaultCategory();
-                            });
-                          },
-                        ),
-                        const SizedBox(height: 16),
-
-                        // Tampilan Nominal Besar
-                        Text(
-                          _currency.format(_amountValue),
-                          style: TextStyle(
-                            fontSize: 34,
-                            fontWeight: FontWeight.w800,
-                            color: typeColor,
-                            letterSpacing: -0.5,
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-
-                        // Dropdown Akun
-                        Row(
-                          children: [
-                            Expanded(
-                              child: DropdownButtonFormField<String>(
-                                initialValue: _selectedAccountId,
-                                isExpanded: true,
-                                decoration: InputDecoration(
-                                  labelText: _type == 'transfer'
-                                      ? 'Dari Akun'
-                                      : 'Akun',
-                                  isDense: true,
-                                ),
-                                items: _accounts
-                                    .map(
-                                      (a) => DropdownMenuItem(
-                                        value: a.id,
-                                        child: Text(
-                                          a.name,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    )
-                                    .toList(),
-                                onChanged: (val) =>
-                                    setState(() => _selectedAccountId = val),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: _type == 'transfer'
-                                  ? DropdownButtonFormField<String>(
-                                      initialValue: _selectedToAccountId,
-                                      isExpanded: true,
-                                      decoration: const InputDecoration(
-                                        labelText: 'Ke Akun',
-                                        isDense: true,
-                                      ),
-                                      items: _accounts
-                                          .map(
-                                            (a) => DropdownMenuItem(
-                                              value: a.id,
-                                              child: Text(
-                                                a.name,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                          )
-                                          .toList(),
-                                      onChanged: (val) => setState(
-                                        () => _selectedToAccountId = val,
-                                      ),
-                                    )
-                                  : DropdownButtonFormField<String>(
-                                      initialValue: _selectedCategoryId,
-                                      isExpanded: true,
-                                      decoration: const InputDecoration(
-                                        labelText: 'Kategori',
-                                        isDense: true,
-                                      ),
-                                      items: activeCategories
-                                          .map(
-                                            (c) => DropdownMenuItem(
-                                              value: c.id,
-                                              child: Text(
-                                                c.name,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                          )
-                                          .toList(),
-                                      onChanged: (val) => setState(
-                                        () => _selectedCategoryId = val,
-                                      ),
+                            items: _accounts
+                                .map(
+                                  (a) => DropdownMenuItem(
+                                    value: a.id,
+                                    child: Text(
+                                      a.name,
+                                      overflow: TextOverflow.ellipsis,
                                     ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-
-                        // Catatan Opsional
-                        TextField(
-                          controller: _noteController,
-                          decoration: const InputDecoration(
-                            hintText: 'Catatan (opsional)...',
-                            isDense: true,
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: (val) =>
+                                setState(() => _selectedAccountId = val),
                           ),
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _type == 'transfer'
+                              ? DropdownButtonFormField<String>(
+                                  initialValue: _selectedToAccountId,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Ke Akun',
+                                    isDense: true,
+                                  ),
+                                  items: _accounts
+                                      .map(
+                                        (a) => DropdownMenuItem(
+                                          value: a.id,
+                                          child: Text(
+                                            a.name,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                                  onChanged: (val) => setState(
+                                    () => _selectedToAccountId = val,
+                                  ),
+                                )
+                              : DropdownButtonFormField<String>(
+                                  initialValue: _selectedCategoryId,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Kategori',
+                                    isDense: true,
+                                  ),
+                                  items: activeCategories
+                                      .map(
+                                        (c) => DropdownMenuItem(
+                                          value: c.id,
+                                          child: Text(
+                                            c.name,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                                  onChanged: (val) =>
+                                      setState(() => _selectedCategoryId = val),
+                                ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
 
-                        // Numpad Besar
-                        GridView.count(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          crossAxisCount: 3,
-                          childAspectRatio: 2.3,
-                          mainAxisSpacing: 8,
-                          crossAxisSpacing: 8,
-                          children: [
-                            '1', '2', '3',
-                            '4', '5', '6',
-                            '7', '8', '9',
-                            '000', '0', 'DEL',
+                    // Catatan Opsional
+                    TextField(
+                      controller: _noteController,
+                      decoration: const InputDecoration(
+                        hintText: 'Catatan (opsional)...',
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Numpad Besar
+                    GridView.count(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      crossAxisCount: 3,
+                      childAspectRatio: 2.3,
+                      mainAxisSpacing: 8,
+                      crossAxisSpacing: 8,
+                      children:
+                          [
+                            '1',
+                            '2',
+                            '3',
+                            '4',
+                            '5',
+                            '6',
+                            '7',
+                            '8',
+                            '9',
+                            '000',
+                            '0',
+                            'DEL',
                           ].map((key) {
                             return ElevatedButton(
                               onPressed: () => _appendKey(key),
@@ -388,7 +390,10 @@ class _QuickManualInputSheetState extends State<QuickManualInputSheet> {
                                 ),
                               ),
                               child: key == 'DEL'
-                                  ? const Icon(Icons.backspace_outlined, size: 20)
+                                  ? const Icon(
+                                      Icons.backspace_outlined,
+                                      size: 20,
+                                    )
                                   : Text(
                                       key,
                                       style: const TextStyle(
@@ -398,32 +403,32 @@ class _QuickManualInputSheetState extends State<QuickManualInputSheet> {
                                     ),
                             );
                           }).toList(),
-                        ),
-                        const SizedBox(height: 14),
-
-                        // Tombol Simpan
-                        SizedBox(
-                          width: double.infinity,
-                          child: ElevatedButton.icon(
-                            onPressed: _isSaving ? null : _saveTransaction,
-                            icon: _isSaving
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Colors.white,
-                                    ),
-                                  )
-                                : const Icon(Icons.check_rounded),
-                            label: Text(
-                              _isSaving ? 'Menyimpan...' : 'Simpan Transaksi',
-                            ),
-                          ),
-                        ),
-                      ],
                     ),
-                  ),
+                    const SizedBox(height: 14),
+
+                    // Tombol Simpan
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: _isSaving ? null : _saveTransaction,
+                        icon: _isSaving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.check_rounded),
+                        label: Text(
+                          _isSaving ? 'Menyimpan...' : 'Simpan Transaksi',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
       ),
     );
   }

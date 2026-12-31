@@ -1,6 +1,9 @@
 import 'dart:typed_data';
+
 import '../services/receipt_storage_service.dart';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../models/account_model.dart';
 import '../models/category_model.dart';
 import '../models/transaction_model.dart';
@@ -9,14 +12,17 @@ class MonthlySummary {
   final int totalIncome;
   final int totalExpense;
   final int totalBalance;
+  final int totalLiability;
 
   const MonthlySummary({
     required this.totalIncome,
     required this.totalExpense,
     required this.totalBalance,
+    this.totalLiability = 0,
   });
 
   int get netCashflow => totalIncome - totalExpense;
+  int get netWorth => totalBalance - totalLiability;
 }
 
 class TransactionRepository {
@@ -33,16 +39,19 @@ class TransactionRepository {
   }) async {
     final dateStr =
         '${transactionDate.year}-${transactionDate.month.toString().padLeft(2, '0')}-${transactionDate.day.toString().padLeft(2, '0')}';
-    await _client.from('transactions').update({
-      'type': type,
-      'amount': amount,
-      'account_id': accountId,
-      'to_account_id': type == 'transfer' ? toAccountId : null,
-      'category_id': type == 'transfer' ? null : categoryId,
-      'transaction_date': dateStr,
-      'merchant': merchant,
-      'note': note,
-    }).eq('id', id);
+    await _client
+        .from('transactions')
+        .update({
+          'type': type,
+          'amount': amount,
+          'account_id': accountId,
+          'to_account_id': type == 'transfer' ? toAccountId : null,
+          'category_id': type == 'transfer' ? null : categoryId,
+          'transaction_date': dateStr,
+          'merchant': merchant,
+          'note': note,
+        })
+        .eq('id', id);
   }
 
   final ReceiptStorageService _receiptStorage = ReceiptStorageService();
@@ -208,24 +217,23 @@ class TransactionRepository {
       'category_id': categoryId,
       'merchant': merchant,
       'note': note,
-      'transaction_date':
-          (transactionDate ?? DateTime.now()).toIso8601String().substring(0, 10),
+      'transaction_date': (transactionDate ?? DateTime.now())
+          .toIso8601String()
+          .substring(0, 10),
       'input_method': inputMethod,
       'confidence': confidence,
       'status': status,
       'receipt_path': receiptPath,
     };
 
-    final response = await _client
-        .from('transactions')
-        .insert(payload)
-        .select('''
+    final response = await _client.from('transactions').insert(payload).select(
+      '''
           *,
           account:accounts!transactions_account_id_fkey(name),
           to_account:accounts!transactions_to_account_id_fkey(name),
           category:categories(name)
-        ''')
-        .single();
+        ''',
+    ).single();
 
     return TransactionModel.fromMap(response);
   }
@@ -244,6 +252,9 @@ class TransactionRepository {
     final accounts = await getAccountsWithBalances();
     final totalBalance = accounts
         .where((a) => a.accountGroup == 'asset')
+        .fold<int>(0, (sum, a) => sum + a.currentBalance);
+    final totalLiability = accounts
+        .where((a) => a.accountGroup == 'liability')
         .fold<int>(0, (sum, a) => sum + a.currentBalance);
 
     final transactions = await getTransactions(
@@ -268,8 +279,7 @@ class TransactionRepository {
       totalIncome: income,
       totalExpense: expense,
       totalBalance: totalBalance,
+      totalLiability: totalLiability,
     );
   }
 }
-
-
