@@ -6,6 +6,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../models/account_model.dart';
 import '../../models/transaction_model.dart';
 import '../../repositories/transaction_repository.dart';
+import '../../models/budget_model.dart';
+import '../../models/goal_model.dart';
+import '../../repositories/planning_repository.dart';
 import '../../services/pdf_report_service.dart';
 import '../../theme/app_theme.dart';
 
@@ -18,6 +21,7 @@ class DashboardPage extends StatefulWidget {
 
 class _DashboardPageState extends State<DashboardPage> {
   final TransactionRepository _repo = TransactionRepository();
+  final PlanningRepository _planningRepo = PlanningRepository();
   final NumberFormat _currency = NumberFormat.currency(
     locale: 'id_ID',
     symbol: 'Rp ',
@@ -36,6 +40,8 @@ class _DashboardPageState extends State<DashboardPage> {
   List<_CategoryTotal> _topExpenses = [];
   List<TransactionModel> _recentTransactions = [];
   List<_MonthlyBarData> _monthlyBars = [];
+  List<BudgetProgressModel> _dashboardBudgets = [];
+  List<GoalProgressModel> _dashboardGoals = [];
 
   @override
   void initState() {
@@ -132,6 +138,18 @@ class _DashboardPageState extends State<DashboardPage> {
             ..sort((a, b) => b.amount.compareTo(a.amount));
 
       if (!mounted) return;
+      List<BudgetProgressModel> budgets = [];
+      List<GoalProgressModel> goals = [];
+      try {
+        final results = await Future.wait([
+          _planningRepo.fetchBudgetsForMonth(now),
+          _planningRepo.fetchGoals(),
+        ]);
+        budgets = results[0] as List<BudgetProgressModel>;
+        goals = results[1] as List<GoalProgressModel>;
+      } catch (_) {}
+
+      if (!mounted) return;
       setState(() {
         _summary = summary;
         _accounts = accounts;
@@ -142,6 +160,8 @@ class _DashboardPageState extends State<DashboardPage> {
                 .take(5)
                 .toList();
         _monthlyBars = bars;
+        _dashboardBudgets = budgets;
+        _dashboardGoals = goals;
         _isLoading = false;
       });
     } catch (e) {
@@ -282,6 +302,7 @@ class _DashboardPageState extends State<DashboardPage> {
               ),
             ),
           ),
+          _buildPlanningSummaryCard(),
         ],
       );
     }
@@ -762,6 +783,170 @@ class _DashboardPageState extends State<DashboardPage> {
           color: color,
         ),
       ),
+    );
+  }
+
+  Widget _buildPlanningSummaryCard() {
+    final totalBudget = _dashboardBudgets.fold<int>(
+      0,
+      (s, b) => s + b.budgetAmount,
+    );
+    final totalSpent = _dashboardBudgets.fold<int>(
+      0,
+      (s, b) => s + b.spentAmount,
+    );
+    final budgetRatio = totalBudget > 0
+        ? (totalSpent / totalBudget).clamp(0.0, 1.0)
+        : 0.0;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 20),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text(
+              'Anggaran & Target',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+            TextButton(
+              onPressed: () => context.go('/planning'),
+              child: const Text('Kelola'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Card(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: () => context.go('/planning'),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Anggaran Bulan Ini',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                      Text(
+                        '${_dashboardBudgets.length} kategori',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  if (_dashboardBudgets.isEmpty)
+                    const Text(
+                      'Belum diatur. Tap untuk membuat anggaran bulanan.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
+                    )
+                  else ...[
+                    Text(
+                      '${_currency.format(totalSpent)} / ${_currency.format(totalBudget)}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    LinearProgressIndicator(
+                      value: budgetRatio,
+                      minHeight: 7,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ],
+                  const Divider(height: 20),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Target Tabungan',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                      Text(
+                        '${_dashboardGoals.length} target',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  if (_dashboardGoals.isEmpty)
+                    const Text(
+                      'Belum ada target tabungan aktif.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
+                    )
+                  else
+                    ..._dashboardGoals.take(2).map((g) {
+                      final ratio = g.targetAmount > 0
+                          ? (g.effectiveAmount / g.targetAmount).clamp(0.0, 1.0)
+                          : 0.0;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    g.name,
+                                    style: const TextStyle(fontSize: 12.5),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                Text(
+                                  '${g.percentageAchieved.toStringAsFixed(0)}%',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            LinearProgressIndicator(
+                              value: ratio,
+                              minHeight: 6,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
