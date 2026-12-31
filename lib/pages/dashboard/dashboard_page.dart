@@ -54,7 +54,7 @@ class _DashboardPageState extends State<DashboardPage> {
       if (user == null) {
         setState(() {
           _isLoading = false;
-          _errorMessage = 'Belum login ke akun DuitKeluarga. Silakan login terlebih dahulu agar saldo asli dapat dimuat.';
+          _errorMessage = 'Belum login ke akun Duit Keluarga. Silakan login terlebih dahulu agar saldo asli dapat dimuat.';
         });
         return;
       }
@@ -168,6 +168,7 @@ class _DashboardPageState extends State<DashboardPage> {
         month: now,
         summary: _summary,
         accounts: _accounts,
+        liabilityAccounts: _liabilityAccounts,
         transactions: monthlyTxs,
       );
     } catch (e) {
@@ -211,7 +212,7 @@ class _DashboardPageState extends State<DashboardPage> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('DuitKeluarga'),
+            const Text('Duit Keluarga'),
             Text(
               'Ringkasan $monthLabel',
               style: const TextStyle(

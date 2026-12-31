@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../../theme/app_theme.dart';
 
 class LoginPage extends StatefulWidget {
@@ -61,10 +62,7 @@ class _LoginPageState extends State<LoginPage> {
       final auth = Supabase.instance.client.auth;
 
       if (_isRegisterMode) {
-        final response = await auth.signUp(
-          email: email,
-          password: password,
-        );
+        final response = await auth.signUp(email: email, password: password);
 
         if (!mounted) return;
         if (response.session != null) {
@@ -72,7 +70,9 @@ class _LoginPageState extends State<LoginPage> {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               backgroundColor: AppTheme.primary,
-              content: Text('Akun berhasil dibuat! Silakan isi saldo awal akun.'),
+              content: Text(
+                'Akun berhasil dibuat! Silakan isi saldo awal akun.',
+              ),
             ),
           );
           context.go('/settings');
@@ -88,10 +88,7 @@ class _LoginPageState extends State<LoginPage> {
           setState(() => _isRegisterMode = false);
         }
       } else {
-        await auth.signInWithPassword(
-          email: email,
-          password: password,
-        );
+        await auth.signInWithPassword(email: email, password: password);
 
         if (!mounted) return;
         context.go('/dashboard');
@@ -282,7 +279,7 @@ class _LoginPageState extends State<LoginPage> {
                   ),
                   const SizedBox(height: 16),
                   const Text(
-                    'DuitKeluarga',
+                    'Duit Keluarga',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 28,
@@ -338,7 +335,8 @@ class _LoginPageState extends State<LoginPage> {
                                 if (text.isEmpty) {
                                   return 'Email wajib diisi';
                                 }
-                                if (!text.contains('@') || !text.contains('.')) {
+                                if (!text.contains('@') ||
+                                    !text.contains('.')) {
                                   return 'Format email tidak valid';
                                 }
                                 return null;
@@ -359,7 +357,9 @@ class _LoginPageState extends State<LoginPage> {
                               decoration: InputDecoration(
                                 labelText: 'Password',
                                 hintText: 'Minimal 6 karakter',
-                                prefixIcon: const Icon(Icons.lock_outline_rounded),
+                                prefixIcon: const Icon(
+                                  Icons.lock_outline_rounded,
+                                ),
                                 suffixIcon: IconButton(
                                   onPressed: () {
                                     setState(() {
@@ -395,8 +395,9 @@ class _LoginPageState extends State<LoginPage> {
                                 decoration: InputDecoration(
                                   labelText: 'Konfirmasi Password',
                                   hintText: 'Ulangi password',
-                                  prefixIcon:
-                                      const Icon(Icons.lock_reset_rounded),
+                                  prefixIcon: const Icon(
+                                    Icons.lock_reset_rounded,
+                                  ),
                                   suffixIcon: IconButton(
                                     onPressed: () {
                                       setState(() {

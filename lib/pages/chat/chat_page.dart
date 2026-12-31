@@ -1,7 +1,9 @@
 import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+
 import '../../models/account_model.dart';
 import '../../models/category_model.dart';
 import '../../models/transaction_model.dart';
@@ -40,8 +42,7 @@ class _ChatPageState extends State<ChatPage> {
     _messages.add(
       _ChatMessage(
         isUser: false,
-        text:
-            'Halo! Cukup ceritakan transaksimu atau foto struk belanja.\n\nContoh:\n• "beli kopi 25rb"\n• "bayar listrik 350rb"\n• "transfer 500rb BCA ke GoPay"',
+        text: 'Halo! Cukup ceritakan transaksimu atau foto struk belanja.\n\nContoh:\n• "beli kopi 25rb"\n• "bayar listrik 350rb"\n• "transfer 500rb BCA ke GoPay"',
         timestamp: DateTime.now(),
       ),
     );
@@ -201,8 +202,9 @@ class _ChatPageState extends State<ChatPage> {
     if (parsed.receiptFile != null) {
       try {
         final bytes = await parsed.receiptFile!.readAsBytes();
-        final fileName =
-            parsed.receiptFile!.path.split(Platform.pathSeparator).last;
+        final fileName = parsed.receiptFile!.path
+            .split(Platform.pathSeparator)
+            .last;
         attachedPath = await _repo.uploadReceiptAndAttach(
           transactionId: savedTx.id,
           bytes: bytes,
@@ -287,8 +289,7 @@ class _ChatPageState extends State<ChatPage> {
           _messages.add(
             _ChatMessage(
               isUser: false,
-              text: result.clarificationMessage ??
-                  'Bisa perjelas nominal atau jenis transaksinya? Contoh: "beli sayur 45rb".',
+              text: result.clarificationMessage ?? 'Bisa perjelas nominal atau jenis transaksinya? Contoh: "beli sayur 45rb".',
               timestamp: DateTime.now(),
             ),
           );
@@ -364,14 +365,14 @@ class _ChatPageState extends State<ChatPage> {
             isUser: false,
             text: saved
                 ? (receiptWarning == null
-                    ? (parsed.attachmentUrl != null
-                        ? 'Oke, transaksi dan foto struk langsung saya simpan ke Buku Kas Keluarga!'
-                        : 'Oke, transaksi langsung saya catat ke Buku Kas Keluarga!')
-                    : 'Transaksi sudah dicatat, tapi foto struk gagal diunggah. Tekan "Coba Upload Struk" pada kartu di bawah.')
+                      ? (parsed.attachmentUrl != null
+                            ? 'Oke, transaksi dan foto struk langsung saya simpan ke Buku Kas Keluarga!'
+                            : 'Oke, transaksi langsung saya catat ke Buku Kas Keluarga!')
+                      : 'Transaksi sudah dicatat, tapi foto struk gagal diunggah. Tekan "Coba Upload Struk" pada kartu di bawah.')
                 : (saveError != null
-                    ? 'AI berhasil membaca transaksi, tapi gagal auto-save ($saveError). Silakan klik Ubah atau Simpan.'
-                    : (result.clarificationMessage ??
-                        'Cek dulu detail transaksi ini sebelum disimpan:')),
+                      ? 'AI berhasil membaca transaksi, tapi gagal auto-save ($saveError). Silakan klik Ubah atau Simpan.'
+                      : (result.clarificationMessage ??
+                            'Cek dulu detail transaksi ini sebelum disimpan:')),
             parsed: parsed,
             timestamp: DateTime.now(),
           ),
@@ -386,7 +387,7 @@ class _ChatPageState extends State<ChatPage> {
           _ChatMessage(
             isUser: false,
             text:
-                'Maaf, gagal terhubung ke AI DuitKeluarga.\nPastikan koneksi internet aktif dan GEMINI_API_KEY di Supabase valid.\n\nDetail: $e',
+                'Maaf, gagal terhubung ke AI Duit Keluarga.\nPastikan koneksi internet aktif dan GEMINI_API_KEY di Supabase valid.\n\nDetail: $e',
             timestamp: DateTime.now(),
           ),
         );
@@ -411,10 +412,15 @@ class _ChatPageState extends State<ChatPage> {
               ListTile(
                 leading: const CircleAvatar(
                   backgroundColor: Color(0xFFE6F4EA),
-                  child: Icon(Icons.camera_alt_rounded, color: AppTheme.primary),
+                  child: Icon(
+                    Icons.camera_alt_rounded,
+                    color: AppTheme.primary,
+                  ),
                 ),
                 title: const Text('Foto Struk dengan Kamera'),
-                subtitle: const Text('AI akan membaca merchant & total otomatis'),
+                subtitle: const Text(
+                  'AI akan membaca merchant & total otomatis',
+                ),
                 onTap: () {
                   Navigator.pop(context);
                   _pickReceipt(ImageSource.camera);
@@ -522,7 +528,8 @@ class _ChatPageState extends State<ChatPage> {
       );
       return;
     }
-    if (edited.type == 'transfer' && (newTo == null || newTo.id == newFrom.id)) {
+    if (edited.type == 'transfer' &&
+        (newTo == null || newTo.id == newFrom.id)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           backgroundColor: AppTheme.expenseColor,
@@ -592,7 +599,9 @@ class _ChatPageState extends State<ChatPage> {
         if (!mounted) return;
         setState(() {
           _messages[index] = _messages[index].copyWith(
-            parsed: (_messages[index].parsed ?? current).copyWith(isSaving: false),
+            parsed: (_messages[index].parsed ?? current).copyWith(
+              isSaving: false,
+            ),
           );
         });
         ScaffoldMessenger.of(context).showSnackBar(
@@ -651,8 +660,9 @@ class _ChatPageState extends State<ChatPage> {
 
     try {
       final bytes = await current.receiptFile!.readAsBytes();
-      final fileName =
-          current.receiptFile!.path.split(Platform.pathSeparator).last;
+      final fileName = current.receiptFile!.path
+          .split(Platform.pathSeparator)
+          .last;
       final path = await _repo.uploadReceiptAndAttach(
         transactionId: current.savedTransactionId!,
         bytes: bytes,
@@ -697,7 +707,10 @@ class _ChatPageState extends State<ChatPage> {
 
   void _cancelPendingTransaction(int index) {
     final current = _messages[index].parsed;
-    if (current == null || current.isSaved || current.isSaving || current.isCancelled) {
+    if (current == null ||
+        current.isSaved ||
+        current.isSaving ||
+        current.isCancelled) {
       return;
     }
     setState(() {
@@ -709,7 +722,10 @@ class _ChatPageState extends State<ChatPage> {
 
   Future<void> _confirmTransaction(int index) async {
     final current = _messages[index].parsed;
-    if (current == null || current.isSaving || current.isSaved || current.isCancelled) {
+    if (current == null ||
+        current.isSaving ||
+        current.isSaved ||
+        current.isCancelled) {
       return;
     }
 
@@ -845,7 +861,7 @@ class _ChatPageState extends State<ChatPage> {
         title: const Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Asisten DuitKeluarga'),
+            Text('Asisten Duit Keluarga'),
             Text(
               'Online • Powered by Gemini AI',
               style: TextStyle(
@@ -887,7 +903,9 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Widget _buildMessageItem(_ChatMessage msg, int index) {
-    final align = msg.isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start;
+    final align = msg.isUser
+        ? CrossAxisAlignment.end
+        : CrossAxisAlignment.start;
     final bubbleColor = msg.isUser ? AppTheme.primary : Colors.white;
     final textColor = msg.isUser ? Colors.white : AppTheme.textPrimary;
 
@@ -930,7 +948,11 @@ class _ChatPageState extends State<ChatPage> {
                 ],
                 Text(
                   msg.text,
-                  style: TextStyle(color: textColor, fontSize: 14, height: 1.35),
+                  style: TextStyle(
+                    color: textColor,
+                    fontSize: 14,
+                    height: 1.35,
+                  ),
                 ),
               ],
             ),
@@ -1359,11 +1381,16 @@ class _ConfirmationCard extends StatelessWidget {
                       Expanded(
                         child: OutlinedButton.icon(
                           onPressed: parsed.isSaving ? null : onDelete,
-                          icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            size: 16,
+                          ),
                           label: const Text('Hapus'),
                           style: OutlinedButton.styleFrom(
                             foregroundColor: AppTheme.expenseColor,
-                            side: const BorderSide(color: AppTheme.expenseColor),
+                            side: const BorderSide(
+                              color: AppTheme.expenseColor,
+                            ),
                             padding: const EdgeInsets.symmetric(vertical: 9),
                           ),
                         ),
@@ -1403,7 +1430,9 @@ class _ConfirmationCard extends StatelessWidget {
                                 ),
                               )
                             : const Icon(Icons.check_rounded, size: 18),
-                        label: Text(parsed.isSaving ? 'Menyimpan...' : 'Simpan'),
+                        label: Text(
+                          parsed.isSaving ? 'Menyimpan...' : 'Simpan',
+                        ),
                         style: ElevatedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 11),
                         ),
@@ -1590,10 +1619,12 @@ class _ParsedTransaction {
       confidence: confidence,
       inputMethod: inputMethod,
       receiptFile: receiptFile,
-      savedTransactionId:
-          clearSavedId ? null : (savedTransactionId ?? this.savedTransactionId),
-      attachmentUrl:
-          clearAttachmentUrl ? null : (attachmentUrl ?? this.attachmentUrl),
+      savedTransactionId: clearSavedId
+          ? null
+          : (savedTransactionId ?? this.savedTransactionId),
+      attachmentUrl: clearAttachmentUrl
+          ? null
+          : (attachmentUrl ?? this.attachmentUrl),
       receiptUploadError: clearReceiptError
           ? null
           : (receiptUploadError ?? this.receiptUploadError),

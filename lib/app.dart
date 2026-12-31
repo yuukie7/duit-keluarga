@@ -1,9 +1,11 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import 'pages/auth/login_page.dart';
 import 'pages/chat/chat_page.dart';
 import 'pages/dashboard/dashboard_page.dart';
+import 'pages/planning/planning_page.dart';
 import 'pages/settings/opening_balance_page.dart';
 import 'pages/settings/family_page.dart';
 import 'pages/transactions/history_page.dart';
@@ -20,32 +22,19 @@ class DuitKeluargaApp extends StatelessWidget {
           ? '/login'
           : '/dashboard',
       routes: [
-        GoRoute(
-          path: '/login',
-          builder: (_, _) => const LoginPage(),
-        ),
-        GoRoute(
-          path: '/family',
-          builder: (_, _) => const FamilyPage(),
-        ),
+        GoRoute(path: '/login', builder: (_, _) => const LoginPage()),
+        GoRoute(path: '/family', builder: (_, _) => const FamilyPage()),
         ShellRoute(
-          builder: (context, state, child) => MainShell(
-            location: state.uri.path,
-            child: child,
-          ),
+          builder: (context, state, child) =>
+              MainShell(location: state.uri.path, child: child),
           routes: [
             GoRoute(
               path: '/dashboard',
               builder: (_, _) => const DashboardPage(),
             ),
-            GoRoute(
-              path: '/chat',
-              builder: (_, _) => const ChatPage(),
-            ),
-            GoRoute(
-              path: '/history',
-              builder: (_, _) => const HistoryPage(),
-            ),
+            GoRoute(path: '/chat', builder: (_, _) => const ChatPage()),
+            GoRoute(path: '/history', builder: (_, _) => const HistoryPage()),
+            GoRoute(path: '/planning', builder: (_, _) => const PlanningPage()),
             GoRoute(
               path: '/settings',
               builder: (_, _) => const OpeningBalancePage(),
@@ -56,7 +45,7 @@ class DuitKeluargaApp extends StatelessWidget {
     );
 
     return MaterialApp.router(
-      title: 'DuitKeluarga',
+      title: 'Duit Keluarga',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       routerConfig: router,
@@ -68,16 +57,13 @@ class MainShell extends StatelessWidget {
   final String location;
   final Widget child;
 
-  const MainShell({
-    super.key,
-    required this.location,
-    required this.child,
-  });
+  const MainShell({super.key, required this.location, required this.child});
 
   int get _currentIndex {
     if (location.startsWith('/chat')) return 1;
     if (location.startsWith('/history')) return 2;
-    if (location.startsWith('/settings')) return 3;
+    if (location.startsWith('/planning')) return 3;
+    if (location.startsWith('/settings')) return 4;
     return 0;
   }
 
@@ -108,6 +94,9 @@ class MainShell extends StatelessWidget {
               context.go('/history');
               break;
             case 3:
+              context.go('/planning');
+              break;
+            case 4:
               context.go('/settings');
               break;
           }
@@ -129,6 +118,11 @@ class MainShell extends StatelessWidget {
             label: 'Riwayat',
           ),
           NavigationDestination(
+            icon: Icon(Icons.savings_outlined),
+            selectedIcon: Icon(Icons.savings_rounded),
+            label: 'Rencana',
+          ),
+          NavigationDestination(
             icon: Icon(Icons.settings_outlined),
             selectedIcon: Icon(Icons.settings_rounded),
             label: 'Akun',
@@ -138,4 +132,3 @@ class MainShell extends StatelessWidget {
     );
   }
 }
-
