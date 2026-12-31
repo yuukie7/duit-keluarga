@@ -1,9 +1,10 @@
 -- ----------------------------------------------------------------------------
 -- 003_liability_support.sql
--- Memperbaiki perhitungan saldo akun 'liability' pada view account_balances
--- (sisa hutang positif: expense & transfer keluar menambah hutang,
---  income & transfer masuk mengurangi hutang)
--- dan memastikan kategori '5015' (Cicilan & Utang) tersedia.
+-- Disesuaikan dengan definisi view public.account_balances produksi (12 kolom,
+-- security_invoker=true, filter t.family_id = a.family_id, tanpa net_movement).
+-- Konvensi saldo hutang ('liability') positif:
+--   expense & transfer keluar menambah hutang,
+--   income & transfer masuk mengurangi hutang.
 -- ----------------------------------------------------------------------------
 create or replace view public.account_balances
 with (security_invoker = true)
@@ -11,58 +12,64 @@ as
 select
   a.id,
   a.user_id,
-  a.family_id,
   a.code,
   a.name,
   a.account_group,
   a.sub_group,
   a.initial_balance,
+  a.is_active,
+  a.created_at,
+  a.updated_at,
+  a.family_id,
   (
-    case
-      when a.account_group = 'liability' then
-        coalesce(sum(case when t.type = 'expense' and t.account_id = a.id then t.amount else 0 end), 0)
-        + coalesce(sum(case when t.type = 'transfer' and t.account_id = a.id then t.amount else 0 end), 0)
-        - coalesce(sum(case when t.type = 'income' and t.account_id = a.id then t.amount else 0 end), 0)
-        - coalesce(sum(case when t.type = 'transfer' and t.to_account_id = a.id then t.amount else 0 end), 0)
-      else
-        coalesce(sum(case when t.type = 'income' and t.account_id = a.id then t.amount else 0 end), 0)
-        + coalesce(sum(case when t.type = 'transfer' and t.to_account_id = a.id then t.amount else 0 end), 0)
-        - coalesce(sum(case when t.type = 'expense' and t.account_id = a.id then t.amount else 0 end), 0)
-        - coalesce(sum(case when t.type = 'transfer' and t.account_id = a.id then t.amount else 0 end), 0)
-    end
-  )::bigint as net_movement,
-  (
-    a.initial_balance +
-    case
-      when a.account_group = 'liability' then
-        coalesce(sum(case when t.type = 'expense' and t.account_id = a.id then t.amount else 0 end), 0)
-        + coalesce(sum(case when t.type = 'transfer' and t.account_id = a.id then t.amount else 0 end), 0)
-        - coalesce(sum(case when t.type = 'income' and t.account_id = a.id then t.amount else 0 end), 0)
-        - coalesce(sum(case when t.type = 'transfer' and t.to_account_id = a.id then t.amount else 0 end), 0)
-      else
-        coalesce(sum(case when t.type = 'income' and t.account_id = a.id then t.amount else 0 end), 0)
-        + coalesce(sum(case when t.type = 'transfer' and t.to_account_id = a.id then t.amount else 0 end), 0)
-        - coalesce(sum(case when t.type = 'expense' and t.account_id = a.id then t.amount else 0 end), 0)
-        - coalesce(sum(case when t.type = 'transfer' and t.account_id = a.id then t.amount else 0 end), 0)
-    end
-  )::bigint as current_balance,
-  a.is_active
+    a.initial_balance::numeric + coalesce(
+      sum(
+        case
+          when a.account_group = 'liability' then
+            case
+              when t.status = 'confirmed'::text and t.type = 'expense'::text and t.account_id = a.id then t.amount
+              else 0::bigint
+            end
+            + case
+              when t.status = 'confirmed'::text and t.type = 'transfer'::text and t.account_id = a.id then t.amount
+              else 0::bigint
+            end
+            - case
+              when t.status = 'confirmed'::text and t.type = 'income'::text and t.account_id = a.id then t.amount
+              else 0::bigint
+            end
+            - case
+              when t.status = 'confirmed'::text and t.type = 'transfer'::text and t.to_account_id = a.id then t.amount
+              else 0::bigint
+            end
+          else
+            case
+              when t.status = 'confirmed'::text and t.type = 'income'::text and t.account_id = a.id then t.amount
+              else 0::bigint
+            end
+            - case
+              when t.status = 'confirmed'::text and t.type = 'expense'::text and t.account_id = a.id then t.amount
+              else 0::bigint
+            end
+            - case
+              when t.status = 'confirmed'::text and t.type = 'transfer'::text and t.account_id = a.id then t.amount
+              else 0::bigint
+            end
+            + case
+              when t.status = 'confirmed'::text and t.type = 'transfer'::text and t.to_account_id = a.id then t.amount
+              else 0::bigint
+            end
+        end
+      ),
+      0::numeric
+    )
+  )::bigint as current_balance
 from public.accounts a
 left join public.transactions t
-  on (t.account_id = a.id or t.to_account_id = a.id)
- and t.status = 'confirmed'
-group by
-  a.id,
-  a.user_id,
-  a.family_id,
-  a.code,
-  a.name,
-  a.account_group,
-  a.sub_group,
-  a.initial_balance,
-  a.is_active;
+  on t.family_id = a.family_id
+ and (t.account_id = a.id or t.to_account_id = a.id)
+group by a.id;
 
--- Pastikan kategori 5015 (Cicilan & Utang) tersedia untuk setiap keluarga yang sudah ada
 insert into public.categories (family_id, user_id, code, name, type, is_active)
 select
   f.id,
@@ -84,4 +91,5 @@ where not exists (
   from public.categories c
   where c.family_id = f.id
     and c.code = '5015'
-);
+)
+on conflict do nothing;
