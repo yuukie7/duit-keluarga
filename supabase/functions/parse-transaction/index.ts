@@ -6,64 +6,233 @@ const corsHeaders = {
     "authorization, x-client-info, apikey, content-type",
 };
 
-const SYSTEM_PROMPT = `
+interface AccountRow {
+  code: string;
+  name: string;
+  account_group: "asset" | "liability";
+  sub_group: string;
+}
+
+interface CategoryRow {
+  code: string;
+  name: string;
+  type: "income" | "expense";
+}
+
+interface LiveCoa {
+  accounts: AccountRow[];
+  categories: CategoryRow[];
+  source: "live" | "fallback";
+}
+
+const DEFAULT_ACCOUNTS: AccountRow[] = [
+  { code: "1001", name: "Kas Tunai", account_group: "asset", sub_group: "Tunai & Bank" },
+  { code: "1002", name: "Bank BCA", account_group: "asset", sub_group: "Tunai & Bank" },
+  { code: "1003", name: "Bank Mandiri", account_group: "asset", sub_group: "Tunai & Bank" },
+  { code: "1004", name: "GoPay", account_group: "asset", sub_group: "E-Wallet" },
+  { code: "1005", name: "OVO", account_group: "asset", sub_group: "E-Wallet" },
+  { code: "1006", name: "DANA", account_group: "asset", sub_group: "E-Wallet" },
+  { code: "1007", name: "ShopeePay", account_group: "asset", sub_group: "E-Wallet" },
+  { code: "1008", name: "Tabungan Darurat", account_group: "asset", sub_group: "Tabungan" },
+  { code: "1009", name: "Tabungan Pendidikan", account_group: "asset", sub_group: "Tabungan" },
+  { code: "1010", name: "Investasi", account_group: "asset", sub_group: "Investasi" },
+  { code: "2001", name: "Kartu Kredit", account_group: "liability", sub_group: "Kartu Kredit" },
+  { code: "2002", name: "Cicilan Rumah", account_group: "liability", sub_group: "Cicilan & KPR" },
+  { code: "2003", name: "Cicilan Kendaraan", account_group: "liability", sub_group: "Cicilan Kendaraan" },
+  { code: "2004", name: "Utang Lain", account_group: "liability", sub_group: "Utang Lain" },
+];
+
+const DEFAULT_CATEGORIES: CategoryRow[] = [
+  { code: "4001", name: "Gaji", type: "income" },
+  { code: "4002", name: "Bonus", type: "income" },
+  { code: "4003", name: "Hasil Usaha", type: "income" },
+  { code: "4004", name: "Investasi", type: "income" },
+  { code: "4005", name: "Lain-lain", type: "income" },
+  { code: "5001", name: "Makan & Minum", type: "expense" },
+  { code: "5002", name: "Belanja Dapur", type: "expense" },
+  { code: "5003", name: "Transportasi", type: "expense" },
+  { code: "5004", name: "Listrik & Air", type: "expense" },
+  { code: "5005", name: "Internet & Pulsa", type: "expense" },
+  { code: "5006", name: "Tempat Tinggal", type: "expense" },
+  { code: "5007", name: "Pendidikan", type: "expense" },
+  { code: "5008", name: "Kesehatan", type: "expense" },
+  { code: "5009", name: "Hiburan", type: "expense" },
+  { code: "5010", name: "Sosial & Keluarga", type: "expense" },
+  { code: "5011", name: "Perlengkapan Rumah", type: "expense" },
+  { code: "5012", name: "Pakaian", type: "expense" },
+  { code: "5013", name: "Asuransi", type: "expense" },
+  { code: "5014", name: "Pajak & Administrasi", type: "expense" },
+  { code: "5015", name: "Cicilan & Utang", type: "expense" },
+  { code: "5016", name: "Tabungan & Investasi", type: "expense" },
+  { code: "5017", name: "Lain-lain", type: "expense" },
+];
+
+async function fetchLiveCoa(req: Request): Promise<LiveCoa> {
+  const supabaseUrl = Deno.env.get("SUPABASE_URL")?.replace(/\/+$/, "");
+  const anonKey =
+    Deno.env.get("SUPABASE_ANON_KEY") ?? req.headers.get("apikey") ?? "";
+  const authHeader = req.headers.get("Authorization") ?? "";
+
+  if (!supabaseUrl || !anonKey || !authHeader.startsWith("Bearer ")) {
+    return {
+      accounts: DEFAULT_ACCOUNTS,
+      categories: DEFAULT_CATEGORIES,
+      source: "fallback",
+    };
+  }
+
+  try {
+    const headers = {
+      apikey: anonKey,
+      Authorization: authHeader,
+      Accept: "application/json",
+    };
+
+    const [accRes, catRes] = await Promise.all([
+      fetch(
+        `${supabaseUrl}/rest/v1/accounts?select=code,name,account_group,sub_group&is_active=eq.true&order=code.asc`,
+        { headers, signal: AbortSignal.timeout(4000) },
+      ),
+      fetch(
+        `${supabaseUrl}/rest/v1/categories?select=code,name,type&is_active=eq.true&order=code.asc`,
+        { headers, signal: AbortSignal.timeout(4000) },
+      ),
+    ]);
+
+    if (!accRes.ok || !catRes.ok) {
+      return {
+        accounts: DEFAULT_ACCOUNTS,
+        categories: DEFAULT_CATEGORIES,
+        source: "fallback",
+      };
+    }
+
+    const rawAccounts = await accRes.json();
+    const rawCategories = await catRes.json();
+
+    const accounts: AccountRow[] = Array.isArray(rawAccounts)
+      ? rawAccounts
+        .filter((a) => a && typeof a.code === "string" && typeof a.name === "string")
+        .map((a) => ({
+          code: a.code.trim(),
+          name: a.name.trim(),
+          account_group: a.account_group === "liability" ? "liability" : "asset",
+          sub_group: typeof a.sub_group === "string" && a.sub_group.trim()
+            ? a.sub_group.trim()
+            : (a.account_group === "liability" ? "Utang Lain" : "Tunai & Bank"),
+        }))
+      : [];
+
+    const categories: CategoryRow[] = Array.isArray(rawCategories)
+      ? rawCategories
+        .filter((c) =>
+          c &&
+          typeof c.code === "string" &&
+          typeof c.name === "string" &&
+          (c.type === "income" || c.type === "expense")
+        )
+        .map((c) => ({
+          code: c.code.trim(),
+          name: c.name.trim(),
+          type: c.type,
+        }))
+      : [];
+
+    if (accounts.length === 0) {
+      return {
+        accounts: DEFAULT_ACCOUNTS,
+        categories: categories.length > 0 ? categories : DEFAULT_CATEGORIES,
+        source: "fallback",
+      };
+    }
+
+    return {
+      accounts,
+      categories: categories.length > 0 ? categories : DEFAULT_CATEGORIES,
+      source: "live",
+    };
+  } catch {
+    return {
+      accounts: DEFAULT_ACCOUNTS,
+      categories: DEFAULT_CATEGORIES,
+      source: "fallback",
+    };
+  }
+}
+
+function getDefaultAssetAccount(accounts: AccountRow[]): AccountRow {
+  return (
+    accounts.find((a) => a.account_group === "asset" && a.code === "1001") ??
+    accounts.find((a) => a.account_group === "asset") ??
+    accounts[0]
+  );
+}
+
+function buildSystemPrompt(coa: LiveCoa): string {
+  const assetAccounts = coa.accounts.filter((a) => a.account_group === "asset");
+  const liabilityAccounts = coa.accounts.filter((a) => a.account_group === "liability");
+  const defaultAsset = getDefaultAssetAccount(coa.accounts);
+
+  const assetLines = assetAccounts.length > 0
+    ? assetAccounts
+      .map((a) => {
+        const suffix = a.code === defaultAsset.code ? " (default jika tidak disebut)" : "";
+        return `- ${a.code}: ${a.name} [${a.sub_group}]${suffix}`;
+      })
+      .join("\n")
+    : "- (Belum ada akun aset terdaftar)";
+
+  const liabilityLines = liabilityAccounts.length > 0
+    ? liabilityAccounts
+      .map((a) => `- ${a.code}: ${a.name} [${a.sub_group}]`)
+      .join("\n")
+    : "- (Belum ada akun hutang/kewajiban terdaftar)";
+
+  const incomeLines = coa.categories
+    .filter((c) => c.type === "income")
+    .map((c) => `- ${c.code}: ${c.name}`)
+    .join("\n");
+
+  const expenseLines = coa.categories
+    .filter((c) => c.type === "expense")
+    .map((c) => `- ${c.code}: ${c.name}`)
+    .join("\n");
+
+  return `
 Kamu adalah asisten AI akuntansi keluarga untuk aplikasi DuitKeluarga.
 Tugasmu: ekstrak transaksi dari pesan chat teks dan/atau foto struk belanja menjadi JSON terstruktur.
 
-Gunakan Chart of Accounts (COA) DuitKeluarga berikut:
+Gunakan HANYA Chart of Accounts (COA) aktif milik keluarga berikut:
 
-AKUN (accounts):
-- 1001: Kas Tunai (default jika tidak disebut)
-- 1002: Bank BCA
-- 1003: Bank Mandiri
-- 1004: GoPay
-- 1005: OVO
-- 1006: DANA
-- 1007: ShopeePay
-- 1008: Tabungan Darurat
-- 1009: Tabungan Pendidikan
-- 1010: Investasi
-- 2001: Kartu Kredit
-- 2002: Cicilan Rumah
-- 2003: Cicilan Kendaraan
-- 2004: Utang Lain
+AKUN ASET (asset):
+${assetLines}
+
+AKUN HUTANG / KEWAJIBAN (liability):
+${liabilityLines}
 
 KATEGORI PEMASUKAN (income):
-- 4001: Gaji
-- 4002: Bonus
-- 4003: Hasil Usaha
-- 4004: Investasi
-- 4005: Lain-lain
+${incomeLines || "- (Tidak ada kategori pemasukan)"}
 
 KATEGORI PENGELUARAN (expense):
-- 5001: Makan & Minum
-- 5002: Belanja Dapur
-- 5003: Transportasi
-- 5004: Listrik & Air
-- 5005: Internet & Pulsa
-- 5006: Tempat Tinggal
-- 5007: Pendidikan
-- 5008: Kesehatan
-- 5009: Hiburan
-- 5010: Sosial & Keluarga
-- 5011: Perlengkapan Rumah
-- 5012: Pakaian
-- 5013: Asuransi
-- 5014: Pajak & Administrasi
-- 5015: Cicilan & Utang
-- 5016: Tabungan & Investasi
-- 5017: Lain-lain
+${expenseLines || "- (Tidak ada kategori pengeluaran)"}
 
 ATURAN AKUNTANSI WAJIB:
 1. Deteksi intent terlebih dahulu:
    - "query": jika pengguna bertanya saldo, sisa uang, total pengeluaran, laporan, atau cara pakai aplikasi (BUKAN mencatat transaksi).
      Untuk intent "query", JANGAN mengarang angka saldo; isi amount = 0, confidence = 0, dan tulis clarification_message singkat yang mengarahkan ke tab Dashboard atau Riwayat.
-   - "transaction": jika pengguna ingin mencatat pemasukan, pengeluaran, transfer, atau tabungan (atau mengirim foto struk).
+   - "transaction": jika pengguna ingin mencatat pemasukan, pengeluaran, transfer, tabungan, pinjaman, atau cicilan (atau mengirim foto struk).
 2. Normalisasi angka Indonesia: "25rb"/"25k" = 25000, "1,5jt"/"1.5jt" = 1500000, "350ribu" = 350000.
-3. Transfer antar akun ("transfer 500rb BCA ke GoPay") -> type = "transfer", category_code = null, category_name = null, account_name = akun asal, to_account_name = akun tujuan.
-4. Menabung ("nabung 1jt") -> type = "transfer", account_code = "1001" (atau yang disebut), account_name = "Kas Tunai" (atau yang disebut), to_account_code = "1008", to_account_name = "Tabungan Darurat", category_code = null, category_name = null.
-5. Untuk foto struk, ambil total akhir yang dibayar, nama merchant, tanggal transaksi (YYYY-MM-DD), dan ringkas item penting ke dalam note.
-6. Berikan nilai confidence antara 0.0 sampai 1.0 berdasarkan kejelasan nominal, jenis, akun, dan kategori.
+3. Transfer antar akun ("transfer 500rb BCA ke GoPay") -> type = "transfer", category_code = null, category_name = null, account_code/account_name = akun asal, to_account_code/to_account_name = akun tujuan.
+4. Menabung ("nabung 1jt") -> type = "transfer", category_code = null, category_name = null, arahkan to_account ke akun bertipe [Tabungan] yang tersedia di daftar. Jika tidak ada akun [Tabungan], turunkan confidence <= 0.7 dan tulis clarification_message singkat.
+5. Hutang, Cicilan, & Kartu Kredit:
+   - Bayar cicilan/tagihan hutang ("bayar cicilan motor 1jt dari BCA"): jika akun hutang/kewajiban terkait ADA di daftar AKUN HUTANG / KEWAJIBAN, catat sebagai type = "transfer", account = akun aset pembayar, to_account = akun hutang tersebut, category_code = null, category_name = null (otomatis mengurangi sisa hutang).
+   - Jika akun hutang TIDAK ada di daftar, atau yang dibayar adalah bunga/denda/biaya admin: catat sebagai type = "expense" dengan kategori paling sesuai (utamakan "Cicilan & Utang" / 5015 jika tersedia) dan account = akun aset pembayar.
+   - Belanja/pengeluaran memakai Kartu Kredit/PayLater: jika akunnya ada di daftar AKUN HUTANG / KEWAJIBAN, catat sebagai type = "expense", account = akun liability tersebut, dan kategori sesuai barang/jasanya (otomatis menambah tagihan).
+   - Terima/tarik pinjaman ("pinjam 3jt masuk BCA"): jika akun liability terkait ada di daftar, catat sebagai type = "transfer", account = akun liability, to_account = akun aset penerima.
+   - Refund/cashback ke Kartu Kredit: catat sebagai type = "income", account = akun liability terkait.
+6. Jangan mengarang kode akun yang tidak ada di daftar. Jika akun yang disebut pengguna tidak tersedia, tetap isi account_name sesuai ucapan pengguna, set account_code = null, turunkan confidence <= 0.75, dan tulis clarification_message singkat.
+7. Untuk foto struk, ambil total akhir yang dibayar, nama merchant, tanggal transaksi (YYYY-MM-DD), dan ringkas item penting ke dalam note.
+8. Berikan nilai confidence antara 0.0 sampai 1.0 berdasarkan kejelasan nominal, jenis, akun, dan kategori.
    - Jika nominal tidak ada atau tidak terbaca -> amount = 0, confidence <= 0.4.
 
 Kembalikan HANYA JSON valid dengan format:
@@ -84,6 +253,51 @@ Kembalikan HANYA JSON valid dengan format:
   "clarification_message": string | null
 }
 `;
+}
+
+function findAccount(
+  accounts: AccountRow[],
+  code: string | null,
+  name: string | null,
+): AccountRow | null {
+  if (code) {
+    const byCode = accounts.find((a) => a.code === code);
+    if (byCode) return byCode;
+  }
+  if (name) {
+    const lower = name.toLowerCase();
+    const exact = accounts.find((a) => a.name.toLowerCase() === lower);
+    if (exact) return exact;
+    if (lower.length >= 3) {
+      const partials = accounts.filter(
+        (a) =>
+          a.name.toLowerCase().includes(lower) ||
+          lower.includes(a.name.toLowerCase()),
+      );
+      if (partials.length === 1) return partials[0];
+    }
+  }
+  return null;
+}
+
+function findCategory(
+  categories: CategoryRow[],
+  type: "income" | "expense",
+  code: string | null,
+  name: string | null,
+): CategoryRow | null {
+  const pool = categories.filter((c) => c.type === type);
+  if (code) {
+    const byCode = pool.find((c) => c.code === code);
+    if (byCode) return byCode;
+  }
+  if (name) {
+    const lower = name.toLowerCase();
+    const exact = pool.find((c) => c.name.toLowerCase() === lower);
+    if (exact) return exact;
+  }
+  return null;
+}
 
 interface ParseRequest {
   text?: string;
@@ -120,9 +334,12 @@ Deno.serve(async (req) => {
       );
     }
 
+    const coa = await fetchLiveCoa(req);
+    const systemPrompt = buildSystemPrompt(coa);
+
     const parts: Array<Record<string, unknown>> = [
       {
-        text: `${SYSTEM_PROMPT}\nTanggal hari ini: ${today}\nInput pengguna: ${text || "(hanya foto struk)"}`,
+        text: `${systemPrompt}\nTanggal hari ini: ${today}\nInput pengguna: ${text || "(hanya foto struk)"}`,
       },
     ];
 
@@ -230,6 +447,8 @@ Deno.serve(async (req) => {
     const intent = parsed.intent === "query" ? "query" : "transaction";
     const inputMethod = body.image_base64 ? "receipt" : "chat";
 
+    const defaultAccount = getDefaultAssetAccount(coa.accounts);
+
     if (intent === "query") {
       const msg =
         typeof parsed.clarification_message === "string" &&
@@ -242,12 +461,13 @@ Deno.serve(async (req) => {
           success: true,
           action: "clarify",
           status: "needs_clarification",
+          coa_source: coa.source,
           data: {
             intent: "query",
             type: "expense",
             amount: 0,
-            account_code: "1001",
-            account_name: "Kas Tunai",
+            account_code: defaultAccount.code,
+            account_name: defaultAccount.name,
             to_account_code: null,
             to_account_name: null,
             category_code: null,
@@ -264,9 +484,10 @@ Deno.serve(async (req) => {
       );
     }
 
-    const allowedTypes = new Set(["income", "expense", "transfer"]);
-    const txType =
-      typeof parsed.type === "string" && allowedTypes.has(parsed.type)
+    const txType: "income" | "expense" | "transfer" =
+      parsed.type === "income" ||
+        parsed.type === "expense" ||
+        parsed.type === "transfer"
         ? parsed.type
         : "expense";
 
@@ -280,38 +501,78 @@ Deno.serve(async (req) => {
       ? Math.round(rawAmount)
       : 0;
 
-    const accountCode =
+    const rawAccountCode =
       typeof parsed.account_code === "string" && parsed.account_code.trim()
         ? parsed.account_code.trim()
-        : "1001";
-    const accountName =
+        : null;
+    const rawAccountName =
       typeof parsed.account_name === "string" && parsed.account_name.trim()
         ? parsed.account_name.trim()
-        : "Kas Tunai";
+        : null;
 
-    const toAccountCode =
+    const matchedAccount = findAccount(coa.accounts, rawAccountCode, rawAccountName);
+    const unmatchedAccount =
+      coa.source === "live" &&
+      (rawAccountCode !== null || rawAccountName !== null) &&
+      matchedAccount === null;
+
+    const accountCode = matchedAccount
+      ? matchedAccount.code
+      : defaultAccount.code;
+    const accountName = matchedAccount
+      ? matchedAccount.name
+      : defaultAccount.name;
+
+    const rawToAccountCode =
       txType === "transfer" && typeof parsed.to_account_code === "string" &&
         parsed.to_account_code.trim()
         ? parsed.to_account_code.trim()
         : null;
-    const toAccountName =
+    const rawToAccountName =
       txType === "transfer" && typeof parsed.to_account_name === "string" &&
         parsed.to_account_name.trim()
         ? parsed.to_account_name.trim()
         : null;
 
-    const categoryCode =
+    const matchedToAccount = txType === "transfer"
+      ? findAccount(coa.accounts, rawToAccountCode, rawToAccountName)
+      : null;
+    const unmatchedToAccount =
+      coa.source === "live" &&
+      txType === "transfer" &&
+      (rawToAccountCode !== null || rawToAccountName !== null) &&
+      matchedToAccount === null;
+
+    const toAccountCode = matchedToAccount
+      ? matchedToAccount.code
+      : rawToAccountCode;
+    const toAccountName = matchedToAccount
+      ? matchedToAccount.name
+      : rawToAccountName;
+
+    const rawCategoryCode =
       txType === "transfer"
         ? null
         : (typeof parsed.category_code === "string" && parsed.category_code.trim()
           ? parsed.category_code.trim()
           : null);
-    const categoryName =
+    const rawCategoryName =
       txType === "transfer"
         ? null
         : (typeof parsed.category_name === "string" && parsed.category_name.trim()
           ? parsed.category_name.trim()
           : null);
+
+    const matchedCategory = txType === "transfer"
+      ? null
+      : findCategory(coa.categories, txType, rawCategoryCode, rawCategoryName);
+
+    const categoryCode = matchedCategory
+      ? matchedCategory.code
+      : rawCategoryCode;
+    const categoryName = matchedCategory
+      ? matchedCategory.name
+      : rawCategoryName;
 
     const sameAccount =
       (toAccountCode !== null && toAccountCode === accountCode) ||
@@ -335,11 +596,19 @@ Deno.serve(async (req) => {
         ? parsed.note.trim()
         : text;
 
+    const hasUnmatchedLiveAccount =
+      coa.source === "live" && (unmatchedAccount || unmatchedToAccount);
+
     // Aturan confidence scoring DuitKeluarga (Bagian 7.1)
     let action: "auto_save" | "confirm" | "clarify";
     let status: "confirmed" | "pending_review" | "needs_clarification";
 
-    if (amount > 0 && confidence >= 0.85 && !transferIncomplete) {
+    if (
+      amount > 0 &&
+      confidence >= 0.85 &&
+      !transferIncomplete &&
+      !hasUnmatchedLiveAccount
+    ) {
       action = "auto_save";
       status = "confirmed";
     } else if (amount > 0 && confidence >= 0.6) {
@@ -356,7 +625,14 @@ Deno.serve(async (req) => {
         ? parsed.clarification_message.trim()
         : null;
 
+    const unmatchedAccountMsg = unmatchedToAccount
+      ? `Akun tujuan "${rawToAccountName ?? rawToAccountCode ?? "-"}" belum terdaftar di akun aktif keluarga Anda. Tekan Ubah untuk memilih akun lain atau tambahkan dulu di tab Akun.`
+      : (unmatchedAccount
+        ? `Akun "${rawAccountName ?? rawAccountCode ?? "-"}" belum terdaftar di akun aktif keluarga Anda. Tekan Ubah untuk memilih akun lain atau tambahkan dulu di tab Akun.`
+        : null);
+
     const clarificationMessage =
+      unmatchedAccountMsg ??
       parsedClarification ??
       (transferIncomplete
         ? "Akun asal dan akun tujuan transfer belum lengkap atau sama. Tekan Ubah atau ketik contoh: \"transfer 500rb BCA ke GoPay\"."
@@ -369,6 +645,7 @@ Deno.serve(async (req) => {
         success: true,
         action,
         status,
+        coa_source: coa.source,
         data: {
           intent: "transaction",
           type: txType,
